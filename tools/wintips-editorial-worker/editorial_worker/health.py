@@ -2,11 +2,13 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 from .calendar import edition_day, paris_timezone
 
 
 VIP_SOURCE = 'wintips_daily_vip'
+SPORTYTRADER_INDEX = re.compile(r'https://www\.sportytrader\.com/pronostics/(?:[a-z]+/)?')
 FREE_SOURCES = {'rdj_petit_journal', 'rdj_turf_quinte'}
 
 
@@ -56,9 +58,8 @@ def vip_collection_degradation(row):
         if not isinstance(issue, dict):
             continue
         code, url = issue.get('code'), issue.get('url')
-        if not isinstance(url, str) or not url or url in {
-                'https://www.sportytrader.com/pronostics/',
-                'https://www.sportytrader.com/pronostics/aujourdhui/'}:
+        # Publisher indexes (daily, general, per sport) are not candidates.
+        if not isinstance(url, str) or not url or SPORTYTRADER_INDEX.fullmatch(url):
             continue
         if code in structural_codes:
             parsing_pages.add(url)

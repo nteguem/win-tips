@@ -34,6 +34,9 @@ Publishers (two expert sources, explicit picks only):
      the event. RDJ clocks are Paris wall time, converted to UTC.
   Le Petit Journal / Journal du parieur is a FREE product and never feeds the
   VIP. A fixture already given today by the free journal never enters the VIP.
+  The free journal is published in the morning (08:00-09:30 UTC observed), so
+  the VIP waits for it (status awaiting_free_journal, no request, not a
+  failure) until 10:00 UTC at the latest, before the first allowed kickoff.
 
 Never the same pick twice:
   - one fixture fills at most one leg, and a participant never appears in two

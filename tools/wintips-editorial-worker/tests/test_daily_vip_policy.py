@@ -10,12 +10,14 @@ from decimal import Decimal
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from editorial_worker import daily_vip as d
 from editorial_worker import daily_vip_rdj as rdj
 from editorial_worker import runner
+from editorial_worker.health import vip_collection_degradation
 from editorial_worker.vendor.rdj_collector import Document
 from test_daily_vip import candidate, DAY, NOW
 
@@ -234,6 +236,59 @@ class FreeJournalExclusionTests(unittest.TestCase):
         self.assertEqual(rdj_scan.call_args.kwargs['exclude_ids'], {'1'})
         self.assertEqual(result['status'], 'no_eligible_combination')
         self.assertIn({'url': found[0]['sourceUrl'], 'code': 'daily_vip_free_journal_fixture'}, result['issues'])
+
+
+class FreeJournalWaitTests(unittest.TestCase):
+    """The VIP is composed after the day's free journal, so it can exclude it."""
+
+    def run_vip(self, now, *, journal):
+        calls = []
+
+        def collect(source, edition, fetcher, **kwargs):
+            calls.append(kwargs.get('exclude_fixtures'))
+            return {'status': 'no_eligible_combination', 'items': [], 'issues': []}
+        with TemporaryDirectory() as folder:
+            if journal:
+                path = Path(folder) / 'editions' / DAY
+                path.mkdir(parents=True)
+                (path / 'rdj_petit_journal.json').write_text(json.dumps({'items': [
+                    {'sourceId': '1', 'sport': {'key': 'football'},
+                     'teams': {'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}}}]}), 'utf-8')
+            args = SimpleNamespace(edition=DAY, minimum_lead_minutes=30, publish=False, source=[d.SOURCE],
+                                   output=folder, api_base=None, translate=False)
+            with patch.object(runner, 'collect', side_effect=collect):
+                report = runner.run(args, fetcher=SimpleNamespace(requests=0, records=[]), now=now)
+        return report, calls
+
+    def test_vip_waits_without_requests_for_the_free_journal(self):
+        for night in (datetime(2026, 11, 16, 23, 5, tzinfo=timezone.utc), datetime(2026, 11, 17, 9, 55, tzinfo=timezone.utc)):
+            with self.subTest(night=night):
+                report, calls = self.run_vip(night, journal=False)
+                self.assertEqual(calls, [])
+                self.assertEqual(report['sources'][0]['status'], 'awaiting_free_journal')
+                self.assertEqual(report['sources'][0]['awaitingUntilUtc'], '2026-11-17T10:00:00Z')
+                self.assertFalse(report['blocked'])
+
+    def test_vip_runs_once_the_free_journal_exists_and_excludes_its_fixtures(self):
+        _, calls = self.run_vip(datetime(2026, 11, 17, 8, 30, tzinfo=timezone.utc), journal=True)
+        self.assertEqual(calls, [[{'sourceId': '1', 'sport': 'football',
+                                   'teams': {'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}}}]])
+
+    def test_after_the_deadline_the_vip_never_waits_longer(self):
+        _, calls = self.run_vip(datetime(2026, 11, 17, 10, 0, tzinfo=timezone.utc), journal=False)
+        self.assertEqual(calls, [[]])
+
+
+class HealthTests(unittest.TestCase):
+    def test_publisher_index_failures_are_not_candidate_failures(self):
+        row = {'source': d.SOURCE, 'status': 'no_eligible_combination', 'itemCount': 0,
+               'dailyVipAudit': {'discoveredCount': 4, 'attemptedCandidateCount': 2},
+               'issues': [{'url': d.SOURCE_URL + sport + '/', 'code': 'daily_vip_source_http_503'}
+                          for sport in ('football', 'basket', 'tennis')]}
+        self.assertIsNone(vip_collection_degradation(row))
+        row['issues'] += [{'url': d.HOST + '/pronostics/a-1/', 'code': 'daily_vip_source_http_503'},
+                          {'url': d.HOST + '/pronostics/b-2/', 'code': 'daily_vip_price_invalid'}]
+        self.assertEqual(vip_collection_degradation(row)['reason'], 'source_collection_degraded')
 
 
 class Fetch:

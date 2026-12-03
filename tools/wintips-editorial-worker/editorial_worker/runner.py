@@ -29,6 +29,22 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+# The VIP never repeats a free-journal fixture. The free journal of the day
+# is published in the morning (08:00-09:30 UTC observed), so the VIP waits for
+# it, at most until this deadline, still before the first allowed VIP kickoff
+# (12:00 GMT). After the deadline the VIP proceeds with whatever exists.
+FREE_JOURNAL_DEADLINE_UTC = '10:00'
+FREE_JOURNAL_FILES = ('rdj_petit_journal.json', 'rdj_petit_journal.fr.json')
+
+
+def free_journal_collected(output, edition):
+    return any((Path(output) / 'editions' / edition / name).is_file() for name in FREE_JOURNAL_FILES)
+
+
+def free_journal_deadline(edition):
+    return datetime.fromisoformat(edition + 'T' + FREE_JOURNAL_DEADLINE_UTC + ':00+00:00')
+
+
 def free_journal_fixtures(output, edition):
     """Fixtures the free journal already gave today: never repeated in the VIP.
 
@@ -36,7 +52,7 @@ def free_journal_fixtures(output, edition):
     simply excludes nothing; it never blocks the VIP collection.
     """
     fixtures = []
-    for name in ('rdj_petit_journal.json', 'rdj_petit_journal.fr.json'):
+    for name in FREE_JOURNAL_FILES:
         try:
             payload = json.loads((Path(output) / 'editions' / edition / name).read_text('utf-8'))
         except (OSError, ValueError):
@@ -745,6 +761,11 @@ def run(args, *, fetcher=None, now=None, api_client=None, translator=None, clock
                     continue
                 extra = {}
                 if source == 'wintips_daily_vip':
+                    if not free_journal_collected(output, edition) and instant < free_journal_deadline(edition):
+                        # A normal wait, not a failure: no request is made.
+                        report['sources'].append({'source': source, 'status': 'awaiting_free_journal', 'itemCount': 0,
+                            'issues': [], 'imported': False, 'awaitingUntilUtc': utc_text(free_journal_deadline(edition))})
+                        continue
                     extra = {'exclude_fixtures': free_journal_fixtures(output, edition)}
                 if source in {'rdj_football_duo', 'rdj_football_goals'}:
                     if ticket_state_error:
