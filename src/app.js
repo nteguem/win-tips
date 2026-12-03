@@ -14,6 +14,12 @@ const routes = require('./api/routes');
 // Initialisation de l'application Express
 const app = express();
 
+// The API runs behind the local nginx reverse proxy. Trust X-Forwarded-For
+// only from that loopback peer, so req.ip is the real client: without it every
+// user shares nginx's address and per-client rate limits throttle everyone
+// (express-rate-limit logged ERR_ERL_UNEXPECTED_X_FORWARDED_FOR in production).
+app.set('trust proxy', 'loopback');
+
 // Middleware essentiels
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
