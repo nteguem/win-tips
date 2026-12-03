@@ -10,10 +10,11 @@ class SubscriptionService {
   /**
    * Créer un abonnement pour un utilisateur (Mobile Money)
    */
-  async createSubscription(userId, packageId, currency, paymentReference = null) {
-    // Vérifier que le package existe et est actif
+  async createSubscription(userId, packageId, currency, paymentReference = null, { verifiedPayment = false } = {}) {
+    // Vérifier que le package existe et est actif. Un paiement déjà vérifié
+    // reste honoré si le forfait a été retiré entre le paiement et son règlement.
     const packageNew = await Package.findById(packageId);
-    if (!packageNew || !packageNew.isActive) {
+    if (!packageNew || (!packageNew.isActive && !verifiedPayment)) {
       throw new AppError('Package non disponible', 404, ErrorCodes.NOT_FOUND);
     }
 
@@ -29,8 +30,9 @@ class SubscriptionService {
       throw new AppError('Utilisateur non trouvé', 404, ErrorCodes.NOT_FOUND);
     }
 
-    // Calculer les dates
-    const startDate = new Date();
+    // Calculer les dates : un second paiement du même forfait encore actif
+    // prolonge la période au lieu de la chevaucher (2 paiements = 2 durées).
+    const startDate = await this.paidPeriodStart(userId, packageNew._id);
     const endDate = new Date(startDate.getTime() + packageNew.duration * 24 * 60 * 60 * 1000);
 
     // Créer l'abonnement
@@ -49,6 +51,22 @@ class SubscriptionService {
     });
 
     return subscription;
+  }
+
+  /**
+   * Début d'une nouvelle période payée (Mobile Money) : maintenant, ou la fin
+   * de la période encore active du même forfait. Access is the latest endDate
+   * among active rows, so overlapping periods would silently lose a payment.
+   */
+  async paidPeriodStart(userId, packageId, now = new Date()) {
+    const running = await Subscription.findOne({
+      user: userId,
+      package: packageId,
+      status: 'active',
+      paymentProvider: 'MOBILE_MONEY',
+      endDate: { $gt: now }
+    }).sort({ endDate: -1 }).select('endDate').lean();
+    return running ? new Date(running.endDate) : new Date(now);
   }
 
   /**

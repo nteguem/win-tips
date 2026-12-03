@@ -106,7 +106,14 @@ const afribaPayTransactionSchema = new mongoose.Schema({
   notificationSent: {
     type: Boolean,
     default: false
-  }
+  },
+
+  // Server-side status verification (afribaPayVerificationService)
+  checkAttempts: {
+    type: Number,
+    default: 0
+  },
+  lastCheckedAt: Date
 }, {
   timestamps: true
 });

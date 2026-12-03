@@ -3,49 +3,7 @@ const {AppError} = require('../../../utils/AppError');
 const googlePlayService = require('../../services/user/GooglePlayService');
 const Package = require('../../models/common/Package');
 
-// ===== EXISTANT : Valider un ABONNEMENT depuis Flutter =====
-exports.validatePurchase = catchAsync(async (req, res, next) => {
-  const { purchaseToken, productId, packageId } = req.body;
-  const userId = req.user._id;
-
-  // Validation des données
-  if (!purchaseToken || !productId || !packageId) {
-    return next(new AppError('Données de validation manquantes', 400));
-  }
-
-  // Vérifier que le package existe
-  const packageItem = await Package.findById(packageId);
-  if (!packageItem) {
-    return next(new AppError('Package introuvable', 404));
-  }
-
-  // Vérifier que le package a un produit Google
-  if (!packageItem.googleProductId) {
-    return next(new AppError('Ce package n\'est pas disponible sur Google Play', 400));
-  }
-
-  // Valider l'achat
-  const result = await googlePlayService.validatePurchase(
-    purchaseToken,
-    productId,
-    userId,
-    packageId
-  );
-
-  if (!result.success) {
-    return next(new AppError('Validation de l\'achat échouée', 400));
-  }
-
-  res.status(200).json({
-    status: 'success',
-    data: {
-      subscription: result.data.subscription,
-      message: result.data.message
-    }
-  });
-});
-
-// ===== NOUVEAU : Valider un PRODUIT PONCTUEL depuis Flutter =====
+// ===== Valider un PRODUIT PONCTUEL depuis Flutter =====
 exports.validateOneTimePurchase = catchAsync(async (req, res, next) => {
   const { purchaseToken, productId, packageId } = req.body;
   const currency = req.body.currency || req.query?.currency;

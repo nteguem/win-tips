@@ -4,6 +4,13 @@ const paymentMiddleware = require('../../middlewares/payment/paymentMiddleware')
 const { AppError, ErrorCodes } = require('../../../utils/AppError');
 const catchAsync = require('../../../utils/catchAsync');
 
+// A customer confirms an AfribaPay debit on their phone (USSD/OTP) and the app
+// does not poll its status: a second "Pay" tap while the first request is still
+// waiting debits them twice (observed on 2026-12-03). The window only covers a
+// request still PENDING; a failed or cancelled one lifts it at once, and the
+// verification cron refreshes the status every 2 minutes.
+const PENDING_PAYMENT_WINDOW_MS = 10 * 60 * 1000;
+
 /**
  * Récupérer les pays et opérateurs
  */
@@ -78,6 +85,22 @@ exports.initiatePayment = catchAsync(async (req, res, next) => {
       'Vous avez déjà un abonnement actif pour ce package',
       400,
       ErrorCodes.VALIDATION_ERROR
+    ));
+  }
+
+  const AfribaPayTransaction = require('../../models/user/AfribaPayTransaction');
+  const paymentInFlight = await AfribaPayTransaction.exists({
+    user: req.user._id,
+    package: packageId,
+    status: 'PENDING',
+    processed: { $ne: true },
+    createdAt: { $gte: new Date(Date.now() - PENDING_PAYMENT_WINDOW_MS) }
+  });
+  if (paymentInFlight) {
+    return next(new AppError(
+      'Un paiement pour ce forfait est déjà en cours de validation. Confirmez-le sur votre téléphone ou patientez quelques minutes avant de réessayer.',
+      409,
+      ErrorCodes.DUPLICATE_OPERATION
     ));
   }
 
@@ -193,43 +216,38 @@ exports.checkStatus = catchAsync(async (req, res, next) => {
 
 /**
  * Webhook AfribaPay
+ *
+ * AfribaPay n'envoie aucune signature exploitable (pas d'en-tête x-signature
+ * en production) et l'order_id est renvoyé au client à l'initiation : le corps
+ * est donc forgeable par n'importe quel utilisateur. Il n'est qu'un
+ * DÉCLENCHEUR, conservé pour l'audit. Le statut et les montants viennent
+ * toujours de l'API de statut AfribaPay (appel serveur à serveur authentifié).
+ * Si elle ne confirme pas encore, la transaction reste en attente et le cron
+ * de vérification (ou /me) la reprend.
  */
 exports.webhook = catchAsync(async (req, res, next) => {
-  const receivedSignature = req.headers['x-signature'];
-  const { order_id: orderId, status } = req.body;
-  const rawPayload = JSON.stringify(req.body);
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const orderId = typeof body.order_id === 'string' ? body.order_id.trim() : '';
   if (!orderId) {
     return next(new AppError('Order ID requis', 400, ErrorCodes.VALIDATION_ERROR));
   }
 
+  const receivedSignature = typeof req.headers['x-signature'] === 'string' ? req.headers['x-signature'] : null;
+  const AfribaPayTransaction = require('../../models/user/AfribaPayTransaction');
+  // Audit trail only: nothing written here is read to decide the payment.
+  const audit = {
+    webhookReceived: true,
+    webhookData: body,
+    webhookVerified: afribaPayService.verifyHmacToken(receivedSignature, JSON.stringify(body))
+  };
+  if (receivedSignature) audit.webhookSignature = receivedSignature;
+  const recorded = await AfribaPayTransaction.updateOne({ orderId }, { $set: audit });
+  if (!recorded.matchedCount) {
+    return next(new AppError('Transaction non trouvée', 404, ErrorCodes.NOT_FOUND));
+  }
+
   try {
-    const AfribaPayTransaction = require('../../models/user/AfribaPayTransaction');
-    const transaction = await AfribaPayTransaction.findOne({ orderId })
-      .populate(['package', 'user']);
-
-    if (!transaction) {
-      return next(new AppError('Transaction non trouvée', 404, ErrorCodes.NOT_FOUND));
-    }
-
-    if (process.env.AFRIBAPAY_API_KEY && receivedSignature) {
-      const isValidSignature = afribaPayService.verifyHmacToken(receivedSignature, rawPayload);
-      if (!isValidSignature) {
-        console.warn('AfribaPay - Invalid HMAC signature');
-      }
-    }
-
-    transaction.status = status;
-    transaction.webhookReceived = true;
-    transaction.webhookData = req.body;
-    transaction.webhookSignature = receivedSignature;
-    transaction.webhookVerified = afribaPayService.verifyHmacToken(receivedSignature, rawPayload);
-
-    if (req.body.operator_id) transaction.operatorId = req.body.operator_id;
-    if (req.body.status_date) transaction.statusDate = new Date(req.body.status_date);
-    if (req.body.amount) transaction.amount = req.body.amount;
-    if (req.body.amount_total) transaction.amountTotal = req.body.amount_total;
-
-    await transaction.save();
+    const transaction = await afribaPayService.checkTransactionStatus(orderId);
     await paymentMiddleware.processTransactionUpdate(transaction);
 
     res.status(200).json({
@@ -238,12 +256,13 @@ exports.webhook = catchAsync(async (req, res, next) => {
     });
 
   } catch (error) {
-    console.error('Webhook processing error:', error.message);
-    
+    // Nothing was granted from the unverified notification; the verification
+    // cron retries this order against the AfribaPay status API.
+    console.error('AfribaPay webhook verification error:', error.message);
+
     res.status(200).json({
       success: false,
-      message: 'Erreur lors du traitement du webhook',
-      error: error.message
+      message: 'Vérification du paiement différée'
     });
   }
 });

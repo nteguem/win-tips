@@ -342,32 +342,43 @@ async function handleSuccessfulTransaction(transaction) {
       }
       return subscription;
     }
-    if (transaction.isSuccessful() && !transaction.processed) {
-      console.log(`Processing successful transaction: ${transaction._id}`);
-      
-      // Créer la souscription 
-      const subscription = await subscriptionService.createSubscription(
+    if (!transaction.isSuccessful() || transaction.processed) return null;
+
+    // Atomic claim: the webhook, the verification cron and /me can confirm the
+    // same payment concurrently. Only the caller that flips processed
+    // false -> true creates the grant; the others see it already settled.
+    const Transaction = transaction.constructor;
+    const claim = await Transaction.updateOne(
+      { _id: transaction._id, processed: { $ne: true } },
+      { $set: { processed: true } }
+    );
+    transaction.processed = true;
+    if (claim.modifiedCount !== 1) return null;
+    console.log(`Processing successful transaction: ${transaction._id}`);
+
+    let subscription;
+    try {
+      subscription = await subscriptionService.createSubscription(
         transaction.user,
         transaction.package,
         transaction.currency,
-        transaction._id
+        transaction._id,
+        { verifiedPayment: true }
       );
-      
-      console.log(`Subscription created: ${subscription._id}`);
-      
-      // Marquer comme traité
-      transaction.processed = true;
-      await transaction.save();
-      
-      console.log(`Transaction ${transaction._id} marked as processed`);
-      
-      // 🎯 Envoyer notification de succès
-      await sendPaymentSuccessNotification(transaction);
-      
-      return subscription;
+    } catch (error) {
+      // Release the claim so that the next verification retries the grant.
+      transaction.processed = false;
+      await Transaction.updateOne({ _id: transaction._id }, { $set: { processed: false } })
+        .catch(releaseError => console.error(`Claim release failed for ${transaction._id}:`, releaseError.message));
+      throw error;
     }
-    
-    return null;
+
+    console.log(`Subscription created: ${subscription._id}`);
+
+    // 🎯 Envoyer notification de succès
+    await sendPaymentSuccessNotification(transaction);
+
+    return subscription;
   } catch (error) {
     console.error(`Error processing transaction ${transaction._id}:`, error.message);
     throw error;
@@ -380,14 +391,17 @@ async function handleSuccessfulTransaction(transaction) {
 async function handleFailedTransaction(transaction) {
   try {
     console.log(`Processing failed transaction: ${transaction._id}`);
-    
-    // 🎯 Envoyer notification d'échec
-    await sendPaymentFailedNotification(transaction);
-    
+
+    // Webhook, cron and /me may all report the same failure: notify once.
+    const alreadyProcessed = transaction.processed === true;
+
     // Marquer comme traité même en cas d'échec
     transaction.processed = true;
     await transaction.save();
-    
+
+    // 🎯 Envoyer notification d'échec
+    if (!alreadyProcessed) await sendPaymentFailedNotification(transaction);
+
     console.log(`Failed transaction ${transaction._id} marked as processed`);
   } catch (error) {
     console.error(`Error processing failed transaction ${transaction._id}:`, error.message);

@@ -40,6 +40,15 @@ function fixture(modelName = 'KorapayTransaction') {
       if (state.failIndex-- > 0) throw new Error('database unavailable for index');
     },
     async findOne(query) { return copy(rows.find(row => match(row, query)) || null); },
+    find(query) {
+      // Running periods of the same package (stacking lookup).
+      const { endDate, ...rest } = query;
+      const found = rows.filter(row => match(row, rest) && (!endDate || new Date(row.endDate) > endDate.$gt))
+        .sort((a, b) => new Date(b.endDate) - new Date(a.endDate));
+      const cursor = { sort: () => cursor, limit: count => { found.splice(count); return cursor; },
+        toArray: async () => copy(found) };
+      return cursor;
+    },
     async updateOne(query, update, options) {
       if (state.failInsert-- > 0) throw new Error('temporary grant write failure');
       const existing = rows.find(row => match(row, query));

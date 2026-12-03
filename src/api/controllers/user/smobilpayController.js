@@ -136,35 +136,27 @@ exports.checkStatus = catchAsync(async (req, res, next) => {
  * Webhook pour les notifications Smobilpay
  */
 exports.webhook = catchAsync(async (req, res, next) => {
-  const { errorCode, status, trid: paymentId } = req.body;
-  
-  console.log('Smobilpay webhook received:', req.body);
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const paymentId = typeof body.trid === 'string' ? body.trid.trim() : '';
+
+  console.log('Smobilpay webhook received:', body);
 
   if (!paymentId) {
     return next(new AppError('PTN ou paymentId requis', 400, ErrorCodes.VALIDATION_ERROR));
   }
-  
+
   try {
-    // Chercher la transaction
     const SmobilpayTransaction = require('../../models/user/SmobilpayTransaction');
-    const query = { paymentId };
-    const transaction = await SmobilpayTransaction.findOne(query)
-      .populate(['package', 'user']);
-    
-    if (!transaction) {
+    if (!await SmobilpayTransaction.exists({ paymentId })) {
       return next(new AppError('Transaction non trouvée', 404, ErrorCodes.NOT_FOUND));
     }
-    
-    // Mettre à jour le statut si différent
-    if (transaction.status !== status) {
-      transaction.status = status;
-      transaction.errorCode = errorCode || null;
-      await transaction.save();
-      
-      // Traiter la transaction mise à jour
-      await paymentMiddleware.processTransactionUpdate(transaction);
-    }
-    
+
+    // The notification is unauthenticated and its trid is known to the payer:
+    // it only triggers a server-side verifytx call. The status never comes
+    // from the body.
+    const transaction = await smobilpayService.checkTransactionStatus(paymentId);
+    await paymentMiddleware.processTransactionUpdate(transaction);
+
     res.status(200).json({
       success: true,
       message: 'Webhook traité avec succès'

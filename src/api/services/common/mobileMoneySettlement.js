@@ -127,7 +127,15 @@ function createSettlementService({ Subscription, Package, now = () => new Date()
         if (snapshot.currency !== verified.currency || snapshot.amount !== verified.amount) {
           fail('PURCHASE_SNAPSHOT_PAYMENT_MISMATCH');
         }
-        const startDate = new Date(now());
+        // A second paid period of a package that is still running extends it
+        // instead of overlapping it: access is the latest active endDate, so an
+        // overlap would silently lose a verified payment.
+        const current = new Date(now());
+        const [running] = await Subscription.collection.find({
+          user, package: packageId, status: 'active', paymentProvider: 'MOBILE_MONEY',
+          endDate: { $gt: current }
+        }).sort({ endDate: -1 }).limit(1).toArray();
+        const startDate = running && new Date(running.endDate) > current ? new Date(running.endDate) : current;
         const endDate = new Date(startDate.getTime() + snapshot.duration * 86400000);
         if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime())) {
           fail('INVALID_SETTLEMENT_DATES');

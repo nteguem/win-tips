@@ -19,9 +19,11 @@ router.get('/packages/:id', packageController.getPackage);                // GET
 router.use(userAuth.protect);
 
 // Gestion des abonnements
-router.route('/subscriptions')
-  .get(subscriptionController.getMySubscriptions)      // GET /api/user/subscriptions
-  .post(subscriptionController.purchasePackage);       // POST /api/user/subscriptions
+// Pas de POST : un abonnement payant n'est créé QUE par le règlement d'une
+// transaction vérifiée côté serveur auprès du PSP (webhook re-vérifié, cron,
+// /me). L'ancien POST /api/user/subscriptions activait n'importe quel package
+// sans aucun paiement ; aucune app ni l'admin ne l'appelait.
+router.get('/subscriptions', subscriptionController.getMySubscriptions); // GET /api/user/subscriptions
 
 router.get('/subscriptions/active', subscriptionController.getMyActiveSubscriptions); // GET /api/user/subscriptions/active
 router.get('/subscriptions/status', subscriptionController.getSubscriptionStatus);    // GET /api/user/subscriptions/status

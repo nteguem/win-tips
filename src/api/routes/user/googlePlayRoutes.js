@@ -6,10 +6,11 @@ const userAuth = require('../../middlewares/user/userAuth');
 // Routes protégées (utilisateur connecté)
 router.use(userAuth.protect);
 
-// ===== EXISTANT : Valider un abonnement =====
-router.post('/validate-purchase', googlePlayController.validatePurchase);
+// /validate-purchase a été retiré : il appelait une méthode inexistante du
+// service (500 systématique) et aucune app ne l'utilise. Les apps valident
+// leurs achats Google Play via /validate-one-time-purchase.
 
-// ===== NOUVEAU : Valider un produit ponctuel =====
+// ===== Valider un produit ponctuel =====
 router.post('/validate-one-time-purchase', googlePlayController.validateOneTimePurchase);
 
 // ===== EXISTANT : Vérifier le statut de l'abonnement =====

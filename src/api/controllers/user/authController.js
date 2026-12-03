@@ -5,6 +5,7 @@ const subscriptionService = require('../../services/user/subscriptionService');
 const smobilpayVerificationService = require('../../services/user/smobilpayVerificationService');
 const korapayVerificationService = require('../../services/user/korapayVerificationService');
 const pawapayVerificationService = require('../../services/user/pawapayVerificationService');
+const afribaPayVerificationService = require('../../services/user/afribaPayVerificationService');
 const deviceService = require('../../services/common/deviceService');
 const { AppError, ErrorCodes } = require('../../../utils/AppError');
 const catchAsync = require('../../../utils/catchAsync');
@@ -320,8 +321,12 @@ exports.getMe = catchAsync(async (req, res, next) => {
   // passe du cron (jusqu'à 2 min de délai).
   //   - Smobilpay : webhook Maviance pointe sur l'instance multi-tenant
   //   - KoraPay   : webhook désactivé, on ne s'appuie que sur le pull
+  //   - AfribaPay : webhook non signé, statut toujours relu auprès d'AfribaPay
   // Vérifications faites en parallèle, tolérantes aux erreurs.
   await Promise.all([
+    afribaPayVerificationService
+      .verifyUserPendingTransactions(req.user._id)
+      .catch(err => console.error('[getMe] AfribaPay verification failed:', err.message)),
     smobilpayVerificationService
       .verifyUserPendingTransactions(req.user._id)
       .catch(err => console.error('[getMe] Smobilpay verification failed:', err.message)),

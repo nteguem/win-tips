@@ -2,45 +2,8 @@ const subscriptionService = require('../../services/user/subscriptionService');
 const { AppError, ErrorCodes } = require('../../../utils/AppError');
 const catchAsync = require('../../../utils/catchAsync');
 
-/**
- * Acheter un package (créer un abonnement)
- */
-exports.purchasePackage = catchAsync(async (req, res, next) => {
-  const { packageId, currency = 'XAF', paymentReference } = req.body;
-
-  if (!packageId) {
-    return next(new AppError('ID du package requis', 400, ErrorCodes.VALIDATION_ERROR));
-  }
-
-  // Vérifier si l'utilisateur a déjà un abonnement actif pour ce package
-  const activeSubscriptions = await subscriptionService.getActiveSubscriptions(req.user._id);
-const hasActivePackage = activeSubscriptions.some(sub => 
-  sub.package && sub.package._id.toString() === packageId
-);
-
-  if (hasActivePackage) {
-    return next(new AppError('Vous avez déjà un abonnement actif pour ce package', 400, ErrorCodes.VALIDATION_ERROR));
-  }
-
-  // Créer l'abonnement
-  const subscription = await subscriptionService.createSubscription(
-    req.user._id,
-    packageId,
-    currency,
-    paymentReference
-  );
-
-  // Populer les données pour la réponse
-  await subscription.populate('package');
-
-  res.status(201).json({
-    success: true,
-    message: 'Abonnement activé avec succès',
-    data: {
-      subscription
-    }
-  });
-});
+// No purchase handler here: paid subscriptions are created only by the
+// settlement of a server-verified PSP transaction (paymentMiddleware).
 
 /**
  * Obtenir tous les abonnements de l'utilisateur

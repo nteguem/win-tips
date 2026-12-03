@@ -14,6 +14,7 @@ const { connectDB } = require('./config/database');
 const smobilpayVerificationJob = require('./src/core/jobs/smobilpayVerificationJob');
 const korapayVerificationJob = require('./src/core/jobs/korapayVerificationJob');
 const pawapayVerificationJob = require('./src/core/jobs/pawapayVerificationJob');
+const afribaPayVerificationJob = require('./src/core/jobs/afribaPayVerificationJob');
 const googlePlaySyncJob = require('./src/jobs/googlePlaySyncJob');
 const PredictionCronService = require('./src/api/services/common/predictionCorrectionService');
 // Migration FCM : purge les tokens que FCM ne signale jamais comme morts —
@@ -49,6 +50,7 @@ const startServer = async () => {
     smobilpayVerificationJob.start();
     korapayVerificationJob.start();
     pawapayVerificationJob.start();
+    afribaPayVerificationJob.start();
     // Jobs Google Play : synchro des abonnements, nettoyage des abonnements
     // expirés (Mobile Money + Google Play) et acknowledge d'urgence des achats
     // non confirmés (sinon Google rembourse automatiquement après 3 jours).
