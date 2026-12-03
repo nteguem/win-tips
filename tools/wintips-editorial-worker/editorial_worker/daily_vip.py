@@ -9,9 +9,9 @@ stored in UTC. No prose, hidden guesses, live betting or invented prices.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from itertools import combinations
+from itertools import combinations, product as cartesian
 import json
 import re
 import time
@@ -20,17 +20,39 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from .calendar import paris_timezone
 from .http import FetchError
 from .vendor import rdj_collector as html
-from .daily_vip_identity import recommendation_fixture_matches, same_participants, participant_aliases
-from .daily_vip_markets import parse_recommendation, extract_exact_market_prices, DailyVipMarketError
+from .daily_vip_identity import recommendation_fixture_matches, same_participants, same_fixture, similar_participant
+from .daily_vip_markets import parse_recommendation, extract_exact_market_prices, DailyVipMarketError, bookmaker_table, table_rows
+from . import daily_vip_rdj
 
 SOURCE = 'wintips_daily_vip'
 HOST = 'https://www.sportytrader.com'
 SOURCE_URL = HOST + '/pronostics/'
 INDEX_URL = SOURCE_URL + 'aujourdhui/'
+# Sport indexes list more of the day's fixtures than the daily index. They only
+# supply links; every event still proves its own edition, pick and prices.
+SPORT_INDEX_PATH = re.compile(r'/pronostics/(football|basket|tennis|rugby|hockey|volley|handball|baseball)/')
+SPORT_INDEX_URLS = tuple(SOURCE_URL + s + '/' for s in ('football', 'basket', 'tennis', 'rugby'))
 PREDICTION_PATH = re.compile(r'/pronostics/[a-z0-9-]+-(\d{1,12})/')
 ODDS_PATH = re.compile(r'/cotes/[a-z0-9-]+-(\d{1,12})/')
-MAX_CANDIDATES = 24
+RDJ_PREDICTION_PATH = re.compile(r'/pronostic/(?!statistiques/)[^/?#]+-(\d{1,12})\.html')
+MAX_CANDIDATES = 40
 MAX_AGE_SECONDS = 900
+# Business policy of the WinTips daily VIP coupon (owner decision, 2026-12-03):
+# exactly three independent selections, each priced 1.40 to 1.60, total 3 to
+# 3.5, every kickoff at or after 12:00 GMT on the edition day.
+LEG_COUNT = 3
+LEG_MIN_ODDS, LEG_MAX_ODDS = Decimal('1.40'), Decimal('1.60')
+MIN_TOTAL_ODDS, MAX_TOTAL_ODDS, TARGET_TOTAL_ODDS = Decimal('3'), Decimal('3.5'), Decimal('3.25')
+EARLIEST_KICKOFF_UTC = dt_time(12, 0)
+POLICY = {'minTotalOdds': 3, 'targetMaxTotalOdds': 3.5, 'maxTotalOdds': 3.5,
+          'minLegOdds': 1.4, 'maxLegOdds': 1.6, 'legs': 3, 'earliestKickoffUtc': '12:00'}
+MIXED_BOOKMAKERS = 'Multi-bookmakers'
+PUBLISHERS = {frozenset({'sportytrader'}): 'SportyTrader', frozenset({'rdj'}): 'RueDesJoueurs',
+              frozenset({'sportytrader', 'rdj'}): 'SportyTrader + RueDesJoueurs'}
+FRENCH_MONTHS = {'janv': 1, 'janvier': 1, 'fevr': 2, 'fevrier': 2, 'mars': 3, 'avr': 4, 'avril': 4, 'mai': 5,
+                 'juin': 6, 'juil': 7, 'juillet': 7, 'aout': 8, 'sept': 9, 'septembre': 9, 'oct': 10,
+                 'octobre': 10, 'nov': 11, 'novembre': 11, 'dec': 12, 'decembre': 12}
+CARD_CLOCK = re.compile(r'(\d{1,2})\s+([a-z]+)\.?\s+(\d{4}),\s*(\d{1,2}):(\d{2})')
 SPORTS = {'football': ('football', 'Football'), 'tennis': ('tennis', 'Tennis'),
           'basket': ('basketball', 'Basketball'), 'rugby': ('rugby', 'Rugby'),
           'hockey': ('ice_hockey', 'Hockey'), 'baseball': ('baseball', 'Baseball'),
@@ -145,52 +167,98 @@ def document(entry, expected_url, now):
     return html.Document(entry['body']).root, observed
 
 
-def discovery(root):
-    def links_in(section):
-        links = []
-        for n in html.find(section, lambda n: n.tag == 'a' and n.attrs.get('href')):
-            try:
-                url = canonical_url(n.attrs['href'], kind='prediction')
-            except DailyVipError:
-                continue
-            if url not in links:
-                links.append(url)
-        return links
-    # The daily index groups its cards by sport. Round-robin these bounded
-    # sections so a busy football Saturday cannot hide all tennis/basketball.
-    sections = html.find(root, lambda n: n.tag == 'div' and n.has_class('pronostics-wrapper'))
-    groups = [links_in(section) for section in sections] if sections else [links_in(root)]
-    result = []
-    for index in range(MAX_CANDIDATES):
-        for group in groups:
-            if index < len(group) and group[index] not in result:
-                result.append(group[index])
-                if len(result) == MAX_CANDIDATES:
-                    return result
+def earliest_kickoff(edition):
+    """12:00 GMT on the edition day: earlier fixtures never enter the coupon."""
+    return datetime.combine(date.fromisoformat(edition), EARLIEST_KICKOFF_UTC, tzinfo=timezone.utc)
+
+
+def card_schedule(root):
+    """Index cards: prediction URL -> displayed Paris wall clock, when explicit."""
+    result = {}
+    for card in html.find(root, lambda n: n.attrs.get('data-navigation-url-value')):
+        try:
+            url = canonical_url(card.attrs['data-navigation-url-value'], kind='prediction')
+        except DailyVipError:
+            continue
+        clocks = [m for n in html.find(card, lambda n: n.tag == 'p' and n.has_class('font-bold'))
+                  for m in [CARD_CLOCK.fullmatch(html.folded(html.text(n.plain())))] if m]
+        if len(clocks) != 1 or url in result:
+            continue
+        day, month, year, hour, minute = clocks[0].groups()
+        if month not in FRENCH_MONTHS:
+            continue
+        try:
+            result[url] = datetime(int(year), FRENCH_MONTHS[month], int(day), int(hour), int(minute))
+        except ValueError:
+            continue
     return result
 
 
-def discover_candidates(fetcher, now, *, consulted=None):
-    """Use the publisher's general index when its daily index is unavailable.
+def card_plausible(local, edition, now, lead):
+    """Cheap pre-filter only; an unknown or DST-ambiguous clock stays eligible."""
+    if local is None:
+        return True
+    tz = paris_timezone()
+    start = local.replace(tzinfo=tz).astimezone(timezone.utc)
+    return (local.date().isoformat() == edition and start >= earliest_kickoff(edition)
+            and start > now + timedelta(minutes=lead))
 
-    Both indexes only supply links. Each linked event still proves its own
-    edition, author recommendation and exact market independently.
-    """
-    checked_indexes, issues = 0, []
-    for index_url in (INDEX_URL, SOURCE_URL):
-        if consulted is not None:
-            consulted.append(index_url)
+
+def discover_pool(fetcher, now, edition, lead, *, consulted, issues, room=lambda requests: True):
+    """Daily, general and sport indexes, interleaved and pre-filtered by card clock."""
+    groups, schedule, indexes = [], {}, [INDEX_URL]
+    for index_url in [INDEX_URL, SOURCE_URL, *SPORT_INDEX_URLS]:
+        if index_url not in indexes:
+            indexes.append(index_url)
+    checked = 0
+    position = 0
+    while position < len(indexes):
+        index_url = indexes[position]
+        position += 1
+        if not room(1):
+            issues.append({'url': index_url, 'code': 'daily_vip_discovery_budget_reached'})
+            break
+        consulted.append(index_url)
         try:
             root, _ = document(fetcher.get(index_url), index_url, now())
-            checked_indexes += 1
-            links = discovery(root)
-            if links:
-                return links, index_url, issues
+            checked += 1
         except (DailyVipError, FetchError, OSError, KeyError, TypeError) as exc:
-            issues.append({'url': index_url,
-                'code': getattr(exc, 'code', 'daily_vip_index_unavailable')})
-    require(checked_indexes, 'daily_vip_discovery_unavailable')
-    return [], INDEX_URL, issues
+            issues.append({'url': index_url, 'code': getattr(exc, 'code', 'daily_vip_index_unavailable')})
+            continue
+        schedule.update({k: v for k, v in card_schedule(root).items() if k not in schedule})
+        groups.extend(group for group in ([discovery_links(section) for section in html.find(
+            root, lambda n: n.tag == 'div' and n.has_class('pronostics-wrapper'))] or [discovery_links(root)]) if group)
+        # Sport indexes advertised by the publisher itself are followed too.
+        for node in html.find(root, lambda n: n.tag == 'a' and n.attrs.get('href')):
+            try:
+                path = urlsplit(urljoin(HOST, node.attrs['href'])).path
+            except ValueError:
+                continue
+            if SPORT_INDEX_PATH.fullmatch(path) and HOST + path not in indexes and len(indexes) < 10:
+                indexes.append(HOST + path)
+    require(checked, 'daily_vip_discovery_unavailable')
+    pool, seen = [], set()
+    for index in range(max((len(g) for g in groups), default=0)):
+        for group in groups:
+            if index < len(group) and group[index] not in seen:
+                seen.add(group[index])
+                if card_plausible(schedule.get(group[index]), edition, now(), lead):
+                    pool.append(group[index])
+                else:
+                    issues.append({'url': group[index], 'code': 'daily_vip_card_outside_window'})
+    return pool, seen
+
+
+def discovery_links(section):
+    links = []
+    for n in html.find(section, lambda n: n.tag == 'a' and n.attrs.get('href')):
+        try:
+            url = canonical_url(n.attrs['href'], kind='prediction')
+        except DailyVipError:
+            continue
+        if url not in links:
+            links.append(url)
+    return links
 
 
 def breadcrumb(root, source_url):
@@ -324,13 +392,20 @@ def author_conclusion(root, teams, sport):
 
 
 def recommendation_fields(text):
+    # Since 2026-12-02 the publisher names the competition for every sport
+    # ("... pour le match Al Hilal-Diriyah Club en Saudi Pro League est : ...").
+    # The competition is not part of the fixture label; the fixture itself is
+    # still checked against the proven hero participants.
     for pattern in (
         r'Notre pronostic\s+(.+?)\s*:\s*(.+?)\s*[!.]?\s*$',
-        r'Le pronostic de la r[ée]daction pour le match\s+(.+?)(?:\s+en NBA)?\s+est\s*:\s*(.+?)\s*[!.]?\s*$',
+        r'Le pronostic de la r[ée]daction pour le match\s+(.+?)(?:\s+en\s+[^:]+?)?\s+est\s*:\s*(.+?)\s*[!.]?\s*$',
     ):
         match = re.search(pattern, text, re.I)
         if match:
-            return match[1], html.text(match[2]).rstrip(' !.')
+            # The pick ends with its sentence ("moins de 2.5 buts ! C'est arrivé
+            # 3 fois..."); the author's supporting statistic is not the market.
+            pick = re.split(r'\s*!\s*|\.\s+(?=[A-ZÀ-ÖØ-Þ][a-zà-ÿ])', html.text(match[2]))[0]
+            return match[1], pick.rstrip(' !.')
     return None
 
 
@@ -371,6 +446,7 @@ def prediction(entry, url, edition, now, lead=30):
     sport, competition = breadcrumb(root, url)
     teams, start = hero(root)
     require(start.astimezone(paris_timezone()).date().isoformat() == edition, 'daily_vip_wrong_edition')
+    require(start >= earliest_kickoff(edition), 'daily_vip_event_before_window')
     require(start > now + timedelta(minutes=lead), 'daily_vip_event_started_or_too_close')
     pick = recommendation(root, teams, sport['key'])
     links = set()
@@ -381,7 +457,7 @@ def prediction(entry, url, edition, now, lead=30):
         except DailyVipError:
             continue
     odds_url = one(list(links), 'daily_vip_event_odds_link_missing_or_ambiguous')
-    return {'sourceId': 'sp' + PREDICTION_PATH.fullmatch(urlsplit(url).path)[1], 'sourceUrl': url,
+    return {'origin': 'sportytrader', 'sourceId': 'sp' + PREDICTION_PATH.fullmatch(urlsplit(url).path)[1], 'sourceUrl': url,
             'editionDate': edition, 'teams': teams, 'sport': sport, 'competition': competition,
             'startsAtUtc': utc_text(start), 'pick': pick, 'oddsUrl': odds_url,
             'predictionObservedAtUtc': utc_text(observed)}
@@ -421,8 +497,14 @@ def prices(entry, detail, now):
                     'daily_vip_odds_line_missing')
     elif pick['betType'] == 'match_winner':
         section = one(html.find(root, lambda n: n.attrs.get('id') == 'RESULT'), 'daily_vip_odds_market_missing')
-        expected = {'Vainqueur', '1N2 - Vainqueur'}
-        heading = one(html.find(section, lambda n: n.tag == 'span' and n.plain() in expected), 'daily_vip_odds_market_ambiguous')
+        # Rugby/handball title the full-time market simply "1N2". Half-time and
+        # other period blocks keep different titles and are never matched.
+        expected = {'Vainqueur', '1N2 - Vainqueur', '1N2'}
+        headings = html.find(section, lambda n: n.tag == 'span' and n.plain() in expected)
+        if len(headings) > 1:
+            preferred = '1N2 - Vainqueur' if sport['key'] == 'football' else 'Vainqueur'
+            headings = [n for n in headings if n.plain() == preferred] or headings
+        heading = one(headings, 'daily_vip_odds_market_ambiguous')
         panel = heading.parent
     elif pick['betType'] == 'btts':
         section = one(html.find(root, lambda n: n.attrs.get('id') in {'GOAL', 'GOALS'}), 'daily_vip_odds_market_missing')
@@ -433,17 +515,21 @@ def prices(entry, detail, now):
         raise DailyVipError('daily_vip_exact_market_price_unavailable')
     # Every row shares this exact heading. Hidden alternative goal lines cannot
     # supply another column, nor can a generic best-odds summary supply a book.
-    rows = html.find(panel, lambda n: n.tag == 'a' and re.fullmatch(r'/book/[a-z0-9-]+/odds', n.attrs.get('href') or ''))
-    require(rows, 'daily_vip_bookmaker_rows_missing')
-    table = rows[0].parent
-    require(all(n.parent is table for n in rows), 'daily_vip_bookmaker_rows_ambiguous')
+    anchors = html.find(panel, lambda n: n.tag == 'a' and re.fullmatch(r'/book/[a-z0-9-]+/odds', n.attrs.get('href') or ''))
+    require(anchors, 'daily_vip_bookmaker_rows_missing')
+    tables = {id(t): t for t in (bookmaker_table(a) for a in anchors)}
+    require(len(tables) == 1 and None not in tables.values(), 'daily_vip_bookmaker_rows_ambiguous')
+    table = next(iter(tables.values()))
     headings = one([n for n in children(table, 'div') if n.has_class('grid') and n.has_class('font-semibold')],
                    'daily_vip_odds_columns_missing')
     labels = [n.plain() for n in children(headings, 'span')]
-    expected = ['Bookmaker', '1', '2', 'Bonus'] if pick['betType'] == 'match_winner' and sport['key'] != 'football' else None
-    if pick['betType'] == 'match_winner' and sport['key'] == 'football':
-        expected = ['Bookmaker', '1', 'N', '2', 'Bonus']
+    expected = None
+    if pick['betType'] == 'match_winner':
         labels = ['N' if label == 'X' else label for label in labels]
+        # Football is always three-way. Other sports show either their two-way
+        # winner or a three-way full-time 1N2; the chosen side's column is exact.
+        expected = (['Bookmaker', '1', 'N', '2', 'Bonus'] if sport['key'] == 'football' or labels == ['Bookmaker', '1', 'N', '2', 'Bonus']
+                    else ['Bookmaker', '1', '2', 'Bonus'])
     if pick['betType'] == 'over_under_goals':
         expected = ['Bookmaker', '-' + pick['line'], '+' + pick['line'], 'Bonus']
     elif pick['betType'] == 'btts':
@@ -451,11 +537,9 @@ def prices(entry, detail, now):
     require(labels == expected and labels.count(pick['side']) == 1, 'daily_vip_market_column_conflict')
     position = labels.index(pick['side']) - 1
     result, conflicting_books = {}, set()
-    for row in rows:
-        slug = row.attrs['href'].split('/')[2]
+    for slug, cells in table_rows(table):
         if slug not in BOOKMAKERS:
             continue
-        cells = children(row, 'div')
         if len(cells) != len(labels) - 1:
             continue
         prices_in_row = [cell.plain() for cell in cells[:-1]]
@@ -479,52 +563,99 @@ def prices(entry, detail, now):
     return result, utc_text(observed)
 
 
-def choose(candidates, *, maximum=Decimal('3.5')):
-    require(Decimal('3') <= maximum <= Decimal('3.5'), 'daily_vip_policy_exception_not_enabled')
+def leg_prices(candidate):
+    """In-policy prices of this exact pick, by named bookmaker."""
+    return {book: price for book, price in candidate['prices'].items() if LEG_MIN_ODDS <= price <= LEG_MAX_ODDS}
+
+
+def shares_participant(left, right):
+    """Same participant in two legs, even under two publishers' spellings.
+
+    Deliberately tolerant: a doubtful match only removes a combination, while
+    a missed one could publish the same fixture twice.
+    """
+    if left['sport']['key'] != right['sport']['key']:
+        return False
+    sport = left['sport']['key']
+    return any(similar_participant(left['teams'][a]['name'], right['teams'][b]['name'], sport)
+               for a in ('home', 'away') for b in ('home', 'away'))
+
+
+def independent(group):
+    # Two pages for the same fixture or participants playing twice are
+    # not independent legs. Never create correlated same-match bets.
+    ids = [n['sourceId'] for n in group]
+    return len(set(ids)) == len(group) and not any(shares_participant(a, b) for a, b in combinations(group, 2))
+
+
+def choose(candidates):
+    """Three independent legs, each 1.40-1.60, total 3-3.5, closest to 3.25.
+
+    One bookmaker for every leg is always preferred, because that coupon can be
+    placed as published. Only when no single bookmaker fits are the legs' own
+    named prices combined, labelled as multi-bookmaker odds.
+    """
+    usable = [(c, leg_prices(c)) for c in candidates]
+    usable = [(c, p) for c, p in usable if p]
     choices = []
-    for count in (2, 3):
-        for group in combinations(candidates, count):
-            # Two pages for the same fixture or participants playing twice are
-            # not independent legs. Never create correlated same-match bets.
-            ids = [n['sourceId'] for n in group]
-            identities = [{n['sport']['key'] + '|' + alias
-                           for alias in participant_aliases(n['teams'][s]['name'], n['sport']['key'])}
-                          for n in group for s in ('home', 'away')]
-            if (len(set(ids)) != count or any(left & right for index, left in enumerate(identities)
-                                            for right in identities[index + 1:])):
+    for group in combinations(usable, LEG_COUNT):
+        legs = [c for c, _ in group]
+        if not independent(legs):
+            continue
+        ids = tuple(sorted(c['sourceId'] for c in legs))
+        common = set.intersection(*(set(prices) for _, prices in group))
+        for book in sorted(common):
+            total = Decimal('1')
+            for _, prices in group:
+                total *= prices[book]
+            # Check the unrounded product too, so 2.999 never rounds into 3.
+            if MIN_TOTAL_ODDS <= total <= MAX_TOTAL_ODDS:
+                choices.append(((0, abs(total - TARGET_TOTAL_ODDS), 0 if book == 'Unibet' else 1, book, ids),
+                                legs, (book,) * LEG_COUNT, book, total))
+        options = []
+        for _, prices in group:
+            by_price = {}
+            for book in sorted(prices, key=lambda b: (b != 'Unibet', b)):
+                by_price.setdefault(prices[book], book)
+            options.append(sorted((book, price) for price, book in by_price.items()))
+        for picks in cartesian(*options):
+            books = tuple(book for book, _ in picks)
+            if len(set(books)) == 1:
                 continue
-            common = set.intersection(*(set(n['prices']) for n in group))
-            for bookmaker in sorted(common):
-                product = Decimal('1')
-                for leg in group:
-                    product *= leg['prices'][bookmaker]
-                # Check unrounded product too, so 2.999 never rounds into3.
-                if not Decimal('3') <= product <= maximum:
-                    continue
-                total = product.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
-                ranking = (abs(product - Decimal('3.25')), count,
-                           0 if bookmaker == 'Unibet' else 1, bookmaker, tuple(sorted(ids)))
-                choices.append((ranking, group, bookmaker, total))
+            total = Decimal('1')
+            for _, price in picks:
+                total *= price
+            if MIN_TOTAL_ODDS <= total <= MAX_TOTAL_ODDS:
+                choices.append(((1, abs(total - TARGET_TOTAL_ODDS), 0, '', ids, books),
+                                legs, books, MIXED_BOOKMAKERS, total))
     if not choices:
         return None
-    return min(choices, key=lambda n: n[0])[1:]
+    _, legs, books, label, total = min(choices, key=lambda n: n[0])
+    return legs, books, label, total.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+
+
+def origins(candidate):
+    return candidate.get('origins') or [candidate.get('origin', 'sportytrader')]
 
 
 def compose(chosen, edition):
-    group, bookmaker, total = chosen
+    group, books, bookmaker, total = chosen
     legs = []
-    for candidate in sorted(group, key=lambda n: (n['startsAtUtc'], n['sourceId'])):
+    for candidate, book in sorted(zip(group, books), key=lambda n: (n[0]['startsAtUtc'], n[0]['sourceId'])):
         value = {key: deepcopy(candidate[key]) for key in ('sourceId', 'sourceUrl', 'editionDate', 'teams', 'sport', 'competition', 'startsAtUtc')}
         label = f"{candidate['teams']['home']['name']} — {candidate['teams']['away']['name']}"
         value.update(source=SOURCE, kind='match', title={'fr': label, 'en': label}, summary=deepcopy(candidate['pick']['label']),
                      analysis={'fr': [], 'en': []}, status='upcoming',
                      selection={'betType': candidate['pick']['betType'], 'label': candidate['pick']['label'],
-                                'odds': float(candidate['prices'][bookmaker])},
-                     provenance={'predictionUrl': candidate['sourceUrl'], 'oddsUrl': candidate['oddsUrl'],
-                                 'observedAtUtc': candidate['observedAtUtc'], 'market': candidate['pick']['raw'],
-                                 'eventClockSourceUrl': candidate['sourceUrl']})
+                                'odds': float(candidate['prices'][book])},
+                     provenance={'predictionUrl': candidate['sourceUrl'],
+                                 'oddsUrl': candidate.get('priceSources', {}).get(book, candidate['oddsUrl']),
+                                 'observedAtUtc': candidate.get('priceObservedAtUtc', {}).get(book, candidate['observedAtUtc']),
+                                 'market': candidate['pick']['raw'], 'eventClockSourceUrl': candidate['sourceUrl'],
+                                 'bookmaker': book})
         legs.append(value)
     sports = {leg['sport']['key'] for leg in legs}
+    publisher = PUBLISHERS[frozenset(o for c in group for o in origins(c))]
     return {'source': SOURCE, 'sourceId': 'daily-vip-' + edition, 'sourceUrl': SOURCE_URL,
             'editionDate': edition, 'kind': 'combine', 'title': {'fr': 'Combiné du jour', 'en': 'Daily accumulator'},
             'summary': {'fr': f'{len(legs)} rencontres · un seul coupon', 'en': f'{len(legs)} events · one accumulator'},
@@ -534,10 +665,25 @@ def compose(chosen, edition):
             'selection': {'label': {'fr': f'{len(legs)} sélections', 'en': f'{len(legs)} selections'},
                           'betType': 'accumulator', 'totalOdds': float(total)},
             'legs': legs, 'status': 'upcoming',
-            'dailyVip': {'version': 1, 'publisher': 'SportyTrader', 'bookmaker': bookmaker,
+            'dailyVip': {'version': 1, 'publisher': publisher, 'bookmaker': bookmaker,
                          'observedAtUtc': max(leg['provenance']['observedAtUtc'] for leg in legs),
-                         'policy': {'minTotalOdds': 3, 'targetMaxTotalOdds': 3.5, 'maxTotalOdds': 3.5},
-                         'result': {'status': 'pending'}}}
+                         'policy': dict(POLICY), 'result': {'status': 'pending'}}}
+
+
+BOOKMAKER_NAMES = frozenset(BOOKMAKERS.values()) | frozenset(daily_vip_rdj.BOOKMAKERS.values())
+
+
+def leg_url(value, *, odds=False):
+    """A SportyTrader prediction/odds page or an RDJ prediction page."""
+    try:
+        p = urlsplit(value)
+    except (ValueError, TypeError):
+        raise DailyVipError('daily_vip_untrusted_source_url') from None
+    if p.hostname == 'www.ruedesjoueurs.com':
+        require(p.scheme == 'https' and not p.port and not p.username and not p.password and not p.query
+                and not p.fragment and RDJ_PREDICTION_PATH.fullmatch(p.path), 'daily_vip_source_path_invalid')
+        return value
+    return canonical_url(value, kind='odds' if odds else 'prediction')
 
 
 def validate(item, edition, now, lead=30):
@@ -545,24 +691,27 @@ def validate(item, edition, now, lead=30):
             and item.get('sourceUrl') == SOURCE_URL and item.get('editionDate') == edition
             and item.get('kind') == 'combine', 'daily_vip_item_identity_conflict')
     proof = item.get('dailyVip', {})
-    require(proof.get('version') == 1 and proof.get('publisher') == 'SportyTrader'
-            and proof.get('bookmaker') in BOOKMAKERS.values()
-            and proof.get('policy') == {'minTotalOdds': 3, 'targetMaxTotalOdds': 3.5, 'maxTotalOdds': 3.5}
+    require(proof.get('version') == 1 and proof.get('publisher') in PUBLISHERS.values()
+            and (proof.get('bookmaker') in BOOKMAKER_NAMES or proof.get('bookmaker') == MIXED_BOOKMAKERS)
+            and proof.get('policy') == POLICY
             and proof.get('result') == {'status': 'pending'}, 'daily_vip_provenance_invalid')
     legs = item.get('legs', [])
-    require(2 <= len(legs) <= 3 and len({leg.get('sourceId') for leg in legs}) == len(legs), 'daily_vip_legs_invalid')
-    product = Decimal('1')
+    require(len(legs) == LEG_COUNT and len({leg.get('sourceId') for leg in legs}) == len(legs), 'daily_vip_legs_invalid')
+    product, books = Decimal('1'), []
     for leg in legs:
         require(leg.get('source') == SOURCE and leg.get('kind') == 'match' and leg.get('status') == 'upcoming'
                 and leg.get('editionDate') == edition, 'daily_vip_leg_identity_invalid')
-        canonical_url(leg.get('sourceUrl'), kind='prediction')
+        leg_url(leg.get('sourceUrl'))
         start = parse_utc(leg.get('startsAtUtc'))
         require(start > now + timedelta(minutes=lead) and start.astimezone(paris_timezone()).date().isoformat() == edition,
                 'daily_vip_event_started_or_too_close')
+        require(start >= earliest_kickoff(edition), 'daily_vip_event_before_window')
         provenance = leg.get('provenance', {})
         require(provenance.get('predictionUrl') == leg['sourceUrl'] and provenance.get('eventClockSourceUrl') == leg['sourceUrl']
                 and provenance.get('market'), 'daily_vip_leg_provenance_invalid')
-        canonical_url(provenance.get('oddsUrl'), kind='odds')
+        leg_url(provenance.get('oddsUrl'), odds=urlsplit(provenance.get('oddsUrl') or '').hostname == 'www.sportytrader.com')
+        require(provenance.get('bookmaker') in BOOKMAKER_NAMES, 'daily_vip_leg_bookmaker_invalid')
+        books.append(provenance['bookmaker'])
         observed = parse_utc(provenance.get('observedAtUtc'))
         require(-60 <= (now - observed).total_seconds() <= MAX_AGE_SECONDS, 'daily_vip_source_stale')
         require(leg.get('selection', {}).get('betType') in {
@@ -571,98 +720,178 @@ def validate(item, edition, now, lead=30):
             'daily_vip_market_unsupported')
         require(leg['selection']['betType'] != 'correct_score' or leg['sport']['key'] == 'tennis',
                 'daily_vip_market_sport_conflict')
-        product *= decimal_price(str(leg['selection']['odds']))
-    require(Decimal('3') <= product <= Decimal('3.5') and float(product.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)) == item.get('selection', {}).get('totalOdds'), 'daily_vip_total_odds_invalid')
+        price = decimal_price(str(leg['selection']['odds']))
+        require(LEG_MIN_ODDS <= price <= LEG_MAX_ODDS, 'daily_vip_leg_odds_outside_policy')
+        product *= price
+    require(MIN_TOTAL_ODDS <= product <= MAX_TOTAL_ODDS and float(product.quantize(Decimal('.01'), rounding=ROUND_HALF_UP)) == item.get('selection', {}).get('totalOdds'), 'daily_vip_total_odds_invalid')
+    require(proof['bookmaker'] == (books[0] if len(set(books)) == 1 else MIXED_BOOKMAKERS), 'daily_vip_bookmaker_inconsistent')
     require(item.get('startsAtUtc') == min(leg['startsAtUtc'] for leg in legs)
             and proof.get('observedAtUtc') == max(leg['provenance']['observedAtUtc'] for leg in legs), 'daily_vip_aggregate_clock_invalid')
 
 
-def collect(edition, fetcher, *, now, lead=30):
-    issues, candidates = [], []
+def same_pick(left, right):
+    a, b = left['pick'], right['pick']
+    return (a['betType'], a.get('side'), a.get('line')) == (b['betType'], b.get('side'), b.get('line'))
+
+
+def same_event(left, right):
+    if left['sport']['key'] != right['sport']['key']:
+        return False
+    if abs(parse_utc(left['startsAtUtc']) - parse_utc(right['startsAtUtc'])) > timedelta(hours=2):
+        return False
+    return same_fixture(left['teams'], right['teams'], left['sport']['key'])
+
+
+# Full-time result outcomes covered by each result-market side.
+RESULT_OUTCOMES = {'match_winner': {'1': {'1'}, '2': {'2'}},
+                   'double_chance': {'1N': {'1', 'N'}, 'N2': {'N', '2'}, '12': {'1', '2'}},
+                   'draw_no_bet': {'1': {'1'}, '2': {'2'}}}
+
+
+def contradictory(left, right):
+    """Experts who cannot both be right: one winner vs the other (also through
+    double chance or draw no bet), over vs under the same line, BTTS yes vs no."""
+    a, b = left['pick'], right['pick']
+    x = RESULT_OUTCOMES.get(a['betType'], {}).get(a.get('side'))
+    y = RESULT_OUTCOMES.get(b['betType'], {}).get(b.get('side'))
+    if x and y:
+        return not x & y
+    return a['betType'] == b['betType'] and a.get('line') == b.get('line') and a.get('side') != b.get('side')
+
+
+def merge(primary, secondary, issues):
+    """Cross-publisher reconciliation; a fixture never yields two legs.
+
+    Same fixture, same pick: one candidate (SportyTrader's verified page), with
+    RDJ's named price added only for a bookmaker SportyTrader did not show.
+    Contradictory experts: the fixture is dropped. Compatible different picks
+    stay as alternatives; independence later allows at most one per fixture.
+    """
+    result = [dict(c, origins=[c.get('origin', 'sportytrader')]) for c in primary]
+    dropped = set()
+    for extra in secondary:
+        twins = [index for index, c in enumerate(result) if same_event(c, extra)]
+        same = [index for index in twins if same_pick(result[index], extra)]
+        if any(contradictory(result[index], extra) for index in twins):
+            dropped.update(twins)
+            issues.append({'url': extra['sourceUrl'], 'code': 'daily_vip_publishers_disagree'})
+            continue
+        if not same:
+            result.append(dict(extra, origins=[extra.get('origin', 'rdj')]))
+            continue
+        for index in same:
+            base = result[index]
+            prices, sources, seen = dict(base['prices']), dict(base.get('priceSources', {})), dict(base.get('priceObservedAtUtc', {}))
+            for book, price in extra['prices'].items():
+                if book not in prices:
+                    prices[book], sources[book], seen[book] = price, extra['priceSources'][book], extra['priceObservedAtUtc'][book]
+            result[index] = dict(base, prices=prices, priceSources=sources, priceObservedAtUtc=seen,
+                                 origins=sorted(set(base['origins']) | {extra.get('origin', 'rdj')}))
+    return [c for index, c in enumerate(result) if index not in dropped]
+
+
+def free_fixture(candidate, free):
+    """A fixture already given in the free journal never enters the VIP.
+
+    One edition day: a participant of a free-journal fixture (either order,
+    tolerant spelling) means the same match.
+    """
+    sport = candidate['sport']['key']
+    for fixture in free:
+        teams = fixture.get('teams') if isinstance(fixture, dict) else None
+        if not isinstance(teams, dict) or fixture.get('sport') not in (None, sport):
+            continue
+        names = [teams.get(side, {}).get('name') for side in ('home', 'away')]
+        if any(isinstance(name, str) and similar_participant(name, candidate['teams'][side]['name'], sport)
+               for name in names for side in ('home', 'away')):
+            return True
+    return False
+
+
+def collect(edition, fetcher, *, now, lead=30, exclude_fixtures=None):
+    issues, sporty, rdj_candidates = [], [], []
     started = time.monotonic()
     current = lambda: now + timedelta(seconds=time.monotonic() - started)
     require(date.fromisoformat(edition).isoformat() == edition, 'daily_vip_edition_invalid')
-    discovery_urls = []
-    links, discovery_url, index_issues = discover_candidates(fetcher, current, consulted=discovery_urls)
-    if not discovery_urls:
-        discovery_urls.append(discovery_url)
-    issues.extend(index_issues)
-    discovered, attempted = set(links), set()
-    chosen = None
+    free = [f for f in (exclude_fixtures or []) if isinstance(f, dict)]
+    free_ids = {str(f['sourceId']) for f in free if f.get('sourceId')}
+    first_request = getattr(fetcher, 'requests', 0)
 
-    def room(requests, *, time_margin=False):
+    def room(requests):
         maximum = getattr(fetcher, 'max_requests', None)
         if isinstance(maximum, int) and maximum - getattr(fetcher, 'requests', 0) < requests:
             return False
         seconds = getattr(fetcher, 'max_seconds', None)
         beginning = getattr(fetcher, 'started', started)
         if isinstance(seconds, (int, float)) and isinstance(beginning, (int, float)):
-            remaining = seconds - (time.monotonic() - beginning)
             timeout = getattr(fetcher, 'timeout', 20)
-            margin = requests * min(timeout, 20) if time_margin and isinstance(timeout, (int, float)) else 0
-            if remaining <= margin:
+            margin = requests * min(timeout, 20) if isinstance(timeout, (int, float)) else 0
+            if seconds - (time.monotonic() - beginning) <= margin:
                 return False
         return True
 
-    def scan(pool, *, reserve_general=False):
-        nonlocal chosen
-        for index, url in enumerate(pool):
-            if url in attempted:
-                continue
-            reserve = (reserve_general and chosen is None and SOURCE_URL not in discovery_urls
-                       and isinstance(getattr(fetcher, 'max_requests', None), int)
-                       and fetcher.max_requests >= 8 and room(3, time_margin=True))
-            if len(attempted) >= MAX_CANDIDATES - (1 if reserve else 0):
-                return pool[index:]
-            # One fallback index plus one prediction/odds pair remain available
-            # when a populated but partial daily index cannot form a coupon.
-            if not room(2 + (3 if reserve else 0), time_margin=not reserve):
-                return pool[index:]
-            attempted.add(url)
-            try:
-                source = fetcher.get(url)
-                detail = prediction(source, url, edition, current(), lead)
-                odds = fetcher.get(detail['oddsUrl'])
-                table, observed = prices(odds, detail, current())
-                detail.update(prices=table, observedAtUtc=observed)
-                candidates.append(detail)
-                chosen = choose(candidates)
-            except (DailyVipError, DailyVipMarketError, FetchError, OSError, KeyError, TypeError) as exc:
-                issues.append({'url': url, 'code': getattr(exc, 'code', 'daily_vip_candidate_unavailable')})
-        return []
+    # RueDesJoueurs expert pages first, within a bounded share of the budget.
+    rdj_share = lambda n: room(n) and getattr(fetcher, 'requests', 0) - first_request + n <= 24
+    rdj_candidates, rdj_issues, rdj_links = daily_vip_rdj.collect_candidates(
+        edition, fetcher, now=current, lead=lead, earliest=earliest_kickoff(edition), exclude_ids=free_ids, room=rdj_share)
+    issues.extend(rdj_issues)
+    rdj_candidates = [c for c in rdj_candidates
+                      if -60 <= (current() - parse_utc(c['observedAtUtc'])).total_seconds() <= MAX_AGE_SECONDS]
 
-    remaining = scan(list(dict.fromkeys(links)), reserve_general=True)
-    if (chosen is None and SOURCE_URL not in discovery_urls and len(attempted) < MAX_CANDIDATES
-            and room(3, time_margin=True)):
-        discovery_urls.append(SOURCE_URL)
-        extra = []
+    discovery_urls, discovered, attempted = [], set(), set()
+    try:
+        pool, discovered = discover_pool(fetcher, current, edition, lead, consulted=discovery_urls,
+                                         issues=issues, room=room)
+    except DailyVipError as exc:
+        # No SportyTrader index could be read. RDJ's verified candidates may
+        # still form a coupon; without them this is an outage, never "absent".
+        if not rdj_candidates:
+            raise
+        pool = []
+        issues.append({'code': exc.code})
+    for url in pool:
+        if len(attempted) >= MAX_CANDIDATES or not room(2):
+            issues.append({'code': 'daily_vip_discovery_budget_reached'})
+            break
+        attempted.add(url)
         try:
-            root, _ = document(fetcher.get(SOURCE_URL), SOURCE_URL, current())
-            extra = discovery(root)
-            discovered.update(extra)
-        except (DailyVipError, FetchError, OSError, KeyError, TypeError) as exc:
-            issues.append({'url': SOURCE_URL, 'code': getattr(exc, 'code', 'daily_vip_index_unavailable')})
-        # Fallback links receive their own identity, date, author and exact-price
-        # verification. Failed or duplicate indexes do not discard the original
-        # pool: its remaining pages can still fill the reserved request budget.
-        remaining = scan(list(dict.fromkeys(extra + remaining)))
-    elif remaining:
-        remaining = scan(remaining)
-    if remaining and len(attempted) < MAX_CANDIDATES:
-        issues.append({'code': 'daily_vip_discovery_budget_reached'})
+            source = fetcher.get(url)
+            detail = prediction(source, url, edition, current(), lead)
+            odds = fetcher.get(detail['oddsUrl'])
+            table, observed = prices(odds, detail, current())
+            detail.update(prices=table, observedAtUtc=observed,
+                          priceSources={book: detail['oddsUrl'] for book in table},
+                          priceObservedAtUtc={book: observed for book in table})
+            sporty.append(detail)
+        except (DailyVipError, DailyVipMarketError, FetchError, OSError, KeyError, TypeError) as exc:
+            issues.append({'url': url, 'code': getattr(exc, 'code', 'daily_vip_candidate_unavailable')})
+
+    candidates = []
+    for c in merge(sporty, rdj_candidates, issues):
+        if free_fixture(c, free):
+            issues.append({'url': c['sourceUrl'], 'code': 'daily_vip_free_journal_fixture'})
+        else:
+            candidates.append(c)
+    chosen = choose(candidates)
     item = compose(chosen, edition) if chosen else None
     if item:
         validate(item, edition, current(), lead)
-    status = 'ready' if item else ('no_eligible_combination' if candidates else 'candidates_unusable' if discovered else 'source_absent')
+    found = bool(sporty or rdj_candidates)
+    status = 'ready' if item else ('no_eligible_combination' if found else
+                                   'candidates_unusable' if (discovered or rdj_links) else 'source_absent')
     return {'status': status, 'items': [item] if item else [],
             'issues': issues,
-            'dailyVipAudit': {'version': 1, 'discoveredCount': len(discovered),
-                'attemptedCandidateCount': len(attempted), 'verifiedCandidateCount': len(candidates),
-                'discoveryUrl': discovery_url, 'discoveryUrls': discovery_urls,
-                'policy': 'explicit-publisher-picks-common-bookmaker-3-to-3.5-v1',
-                'selectionMethod': 'closest-total-to-3.25-not-a-predicted-win-rate',
+            'dailyVipAudit': {'version': 2, 'discoveredCount': len(discovered) + len(set(rdj_links)),
+                'attemptedCandidateCount': len(attempted) + min(len(set(rdj_links)), daily_vip_rdj.MAX_PAGES),
+                'verifiedCandidateCount': len(candidates),
+                'sportyTraderCandidateCount': len(sporty), 'rueDesJoueursCandidateCount': len(rdj_candidates),
+                'inPolicyCandidateCount': sum(1 for c in candidates if leg_prices(c)),
+                'discoveryUrl': INDEX_URL, 'discoveryUrls': discovery_urls + list(daily_vip_rdj.INDEXES),
+                'policy': 'explicit-publisher-picks-3-legs-1.40-1.60-total-3-to-3.5-from-12h-gmt-v2',
+                'selectionMethod': 'single-bookmaker-first-closest-total-to-3.25-not-a-predicted-win-rate',
                 'resultTracking': 'pending-needs-verified-settlement',
                 'candidateSources': [{'predictionUrl': n['sourceUrl'], 'oddsUrl': n['oddsUrl'],
-                     'sourceId': n['sourceId'], 'market': n['pick']['raw'], 'observedAtUtc': n['observedAtUtc'],
-                     'bookmakers': sorted(n['prices'])} for n in candidates],
-                'noCouponReason': None if item else 'no_verified_common_bookmaker_combination_in_target'}}
+                     'sourceId': n['sourceId'], 'origins': origins(n), 'market': n['pick']['raw'],
+                     'observedAtUtc': n['observedAtUtc'], 'startsAtUtc': n['startsAtUtc'],
+                     'prices': {book: str(price) for book, price in sorted(n['prices'].items())}} for n in candidates],
+                'noCouponReason': None if item else 'no_three_independent_picks_priced_1.40_to_1.60_within_total_3_to_3.5'}}

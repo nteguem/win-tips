@@ -16,12 +16,15 @@ function fixture() {
     teams: { home: { name: home }, away: { name: away } }, analysis: { fr: [], en: [] },
     selection: { betType: 'match_winner', label: { fr: `${home} gagne`, en: `${home} wins` }, odds },
     provenance: { predictionUrl: `https://www.sportytrader.com/pronostics/test-${id}/`, oddsUrl: `https://www.sportytrader.com/cotes/test-${id}/`,
-      observedAtUtc: date + 'T10:50:00.000Z', market: `${home} gagne`, eventClockSourceUrl: `https://www.sportytrader.com/pronostics/test-${id}/` } });
+      observedAtUtc: date + 'T10:50:00.000Z', market: `${home} gagne`, eventClockSourceUrl: `https://www.sportytrader.com/pronostics/test-${id}/`,
+      bookmaker: 'Unibet' } });
   return { source: SOURCE, editionDate: date, items: [{ source: SOURCE, sourceId: `daily-vip-${date}`, sourceUrl: 'https://www.sportytrader.com/pronostics/',
     editionDate: date, kind: 'combine', title: { fr: 'Combiné du jour', en: 'Daily Accumulator' }, summary: { fr: '', en: '' },
     startsAtUtc: date + 'T19:00:00.000Z', sport: { key: 'multisport', name: 'Multisport' }, competition: { name: 'Combiné du jour' }, status: 'upcoming',
-    analysis: { fr: [], en: [] }, selection: { betType: 'accumulator', label: { fr: 'Combiné', en: 'Accumulator' }, totalOdds: 3.2 },
-    legs: [leg(10001, 'football', 1.6, 'Club A', 'Club B', '19'), leg(10002, 'tennis', 2, 'Player A', 'Player B', '20')],
+    analysis: { fr: [], en: [] }, selection: { betType: 'accumulator', label: { fr: 'Combiné', en: 'Accumulator' }, totalOdds: 3.36 },
+    // Owner policy: three legs, each 1.40-1.60, total 3-3.5 (1.6 x 1.5 x 1.4 = 3.36).
+    legs: [leg(10001, 'football', 1.6, 'Club A', 'Club B', '19'), leg(10002, 'tennis', 1.5, 'Player A', 'Player B', '20'),
+      leg(10003, 'basketball', 1.4, 'Team C', 'Team D', '21')],
     dailyVip: { version: 1, publisher: 'SportyTrader', bookmaker: 'Unibet', observedAtUtc: date + 'T10:50:00.000Z', policy: { ...POLICY }, result: { status: 'pending' } } }] };
 }
 function setup() {
@@ -42,7 +45,7 @@ function setup() {
 }
 test('multisport daily coupon imports bilingual selections without forcing an article or journal analysis', async () => {
   const normalized = validateBatch(fixture(), clock());
-  assert.equal(normalized.items[0].selection.totalOdds, 3.2);
+  assert.equal(normalized.items[0].selection.totalOdds, 3.36);
   assert.equal(normalized.items[0].legs[1].sport.key, 'tennis');
   assert.deepEqual(normalized.items[0].analysis, { fr: [], en: [] });
   assert.equal(hasCompleteEnglish(normalized.items[0]), true);
@@ -89,7 +92,7 @@ test('absent or unusable competition presentation does not block a verified coup
     assert.equal(state.writes, 1);
     assert.equal((await service.library({ isVip: true })).categories[0].itemCount, 1);
     state.access = true;
-    assert.equal((await service.content(a, date, { user })).items[0].selection.totalOdds, 3.2);
+    assert.equal((await service.content(a, date, { user })).items[0].selection.totalOdds, 3.36);
   }
 });
 
@@ -158,12 +161,26 @@ test('wrong source/day/identity, forged URLs, duplicate legs, inconsistent produ
     b => { b.items[0].legs[0].selection.odds = '1.60'; },
     b => { b.items[0].legs[1] = structuredClone(b.items[0].legs[0]); },
     b => { b.items[0].selection.totalOdds = 3.49; },
-    b => { b.items[0].legs[0].selection.odds = 1.9; b.items[0].selection.totalOdds = 3.8; },
-    b => { b.items[0].legs[0].selection.odds = 1.75; b.items[0].legs[1].selection.odds = 1.71; b.items[0].selection.totalOdds = 2.99; },
-    b => { b.items[0].legs[0].selection.odds = 1.61; b.items[0].legs[1].selection.odds = 2.18; b.items[0].selection.totalOdds = 3.51; },
-    b => { b.items[0].legs[0].selection.odds = 1.75; b.items[0].legs[1].selection.odds = 2.001; b.items[0].selection.totalOdds = 3.5; },
-    b => { b.items[0].legs[0].selection.odds = 1.57; b.items[0].legs[1].selection.odds = 1.91; b.items[0].selection.totalOdds = 3; },
-    b => { b.items[0].legs[0].selection.odds = 1.57; b.items[0].legs[1].selection.odds = 2.23; b.items[0].selection.totalOdds = 3.5; },
+    // Each leg from 1.40 to 1.60, even with a consistent total.
+    b => { b.items[0].legs[2].selection.odds = 1.39; b.items[0].selection.totalOdds = 3.34; },
+    b => { b.items[0].legs[0].selection.odds = 1.61; b.items[0].selection.totalOdds = 3.38; },
+    b => { b.items[0].legs[0].selection.odds = 1.9; b.items[0].legs[2].selection.odds = 1.2; b.items[0].selection.totalOdds = 3.42; },
+    // Total from 3 to 3.5 on the exact product.
+    b => { for (const leg of b.items[0].legs) leg.selection.odds = 1.4; b.items[0].selection.totalOdds = 2.74; },
+    b => { for (const leg of b.items[0].legs) leg.selection.odds = 1.6; b.items[0].selection.totalOdds = 4.1; },
+    b => { b.items[0].legs[0].selection.odds = 1.53; b.items[0].legs[1].selection.odds = 1.4; b.items[0].selection.totalOdds = 3; },
+    b => { b.items[0].legs[0].selection.odds = 1.58; b.items[0].legs[1].selection.odds = 1.56; b.items[0].legs[2].selection.odds = 1.42; b.items[0].selection.totalOdds = 3.5; },
+    // Exactly three legs.
+    b => { b.items[0].legs.pop(); b.items[0].selection.totalOdds = 2.4; },
+    b => { const extra = structuredClone(b.items[0].legs[2]); extra.sourceId = 'sp10004';
+      extra.teams = { home: { name: 'Team E' }, away: { name: 'Team F' } }; b.items[0].legs.push(extra); b.items[0].selection.totalOdds = 4.7; },
+    // Named bookmaker per leg, consistent coupon label, known publisher.
+    b => { delete b.items[0].legs[0].provenance.bookmaker; },
+    b => { b.items[0].dailyVip.bookmaker = 'Multi-bookmakers'; },
+    b => { b.items[0].legs[1].provenance.bookmaker = 'Winamax'; },
+    b => { b.items[0].dailyVip.publisher = 'Journal du parieur'; },
+    // Kickoff from 12:00 GMT.
+    b => { b.items[0].legs[0].startsAtUtc = date + 'T11:45:00.000Z'; b.items[0].startsAtUtc = date + 'T11:45:00.000Z'; },
     b => { b.items[0].dailyVip.policy.maxTotalOdds = 4; },
     b => { b.items[0].dailyVip.result.status = 'won'; },
     b => { b.items[0].legs[0].provenance.observedAtUtc = date + 'T12:00:00.000Z'; },
@@ -180,13 +197,37 @@ test('wrong source/day/identity, forged URLs, duplicate legs, inconsistent produ
     assert.equal(state.writes, 0);
   }
 });
+test('owner policy accepts named mixed bookmakers, either publisher and a 12:00 GMT kickoff', () => {
+  const mixed = fixture();
+  mixed.items[0].legs[1].provenance.bookmaker = 'Winamax';
+  mixed.items[0].dailyVip.bookmaker = 'Multi-bookmakers';
+  const normalized = validateBatch(mixed, clock()).items[0];
+  assert.equal(normalized.dailyVip.bookmaker, 'Multi-bookmakers');
+  assert.deepEqual(normalized.legs.map(leg => leg.provenance.bookmaker), ['Unibet', 'Winamax', 'Unibet']);
+  const rdj = fixture(), url = 'https://www.ruedesjoueurs.com/pronostic/club-a-club-b-5795544.html';
+  rdj.items[0].dailyVip.publisher = 'RueDesJoueurs';
+  rdj.items[0].legs[0].sourceUrl = url;
+  Object.assign(rdj.items[0].legs[0].provenance, { predictionUrl: url, oddsUrl: url, eventClockSourceUrl: url });
+  const expert = validateBatch(rdj, clock()).items[0];
+  assert.equal(expert.dailyVip.publisher, 'RueDesJoueurs');
+  assert.equal(expert.legs[0].provenance.oddsUrl, url);
+  for (const forged of ['https://www.ruedesjoueurs.com/paris-sportifs/le-petit-journal.html',
+    'https://www.ruedesjoueurs.com/pronostic/club-a-club-b-5795544.html?x=1']) {
+    const bad = structuredClone(rdj); bad.items[0].legs[0].sourceUrl = forged;
+    Object.assign(bad.items[0].legs[0].provenance, { predictionUrl: forged, oddsUrl: forged, eventClockSourceUrl: forged });
+    assert.throws(() => validateBatch(bad, clock()), { statusCode: 400 });
+  }
+  const noon = fixture();
+  noon.items[0].legs[0].startsAtUtc = date + 'T12:00:00.000Z'; noon.items[0].startsAtUtc = date + 'T12:00:00.000Z';
+  assert.equal(validateBatch(noon, clock()).items[0].legs[0].startsAtUtc, date + 'T12:00:00.000Z');
+});
 test('VIP catalogue exposes target odds and fixtures; picks, provenance and source links require exact category grant', async () => {
   const { service, state } = setup();
   await service.importBatch(fixture());
   for (const reader of [null, user]) {
     const library = await service.library({ isVip: true, user: reader });
     const card = library.categories[0];
-    assert.equal(card.dailyVip.totalOdds, 3.2); assert.equal(card.headlineOdds, 3.2);
+    assert.equal(card.dailyVip.totalOdds, 3.36); assert.equal(card.headlineOdds, 3.36);
     assert.equal(card.locked, true); assert.equal(card.dailyVip.result.status, 'pending');
     for (const secret of ['selection', 'provenance', 'predictionUrl', 'oddsUrl', 'analysis']) assert.equal(JSON.stringify(card).includes(`"${secret}"`), false, secret);
     await assert.rejects(service.content(a, date, { user: reader }), { statusCode: reader ? 403 : 401 });
@@ -293,7 +334,7 @@ test('global and explicit VIP notifications target current subscribers in FR/EN 
       assert.equal(call.notification.extra.isVip, 'true');
       assert.equal(call.options.respectNotificationPreferences, true);
       assert.equal(call.options.respectEditorialSchemaVersion, true);
-      assert.match(call.notification.body, language === 'fr' ? /2 sélections/ : /2 picks/);
+      assert.match(call.notification.body, language === 'fr' ? /3 sélections/ : /3 picks/);
       for (const secret of ['Club A gagne', 'Club A wins', '1.6', 'SportyTrader', 'provenance'])
         assert.equal(JSON.stringify(call.notification).includes(secret), false, secret);
     }

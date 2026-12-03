@@ -93,5 +93,20 @@ class DailyVipRecommendationTests(unittest.TestCase):
             self.assertEqual(pick['raw'], raw)
 
 
+class PublisherSentenceTests(unittest.TestCase):
+    def test_competition_suffix_and_trailing_commentary_since_december_2026(self):
+        # Since 2026-12-02 every conclusion names its competition, and authors
+        # follow the pick with a supporting statistic.
+        text = ('Le pronostic de la rédaction pour le match Al Hilal-Diriyah Club en Saudi Pro League est : '
+                "moins de 2.5 buts ! C'est arrivé 3 fois lors des 4 derniers matchs.")
+        self.assertEqual(d.recommendation_fields(text), ('Al Hilal-Diriyah Club', 'moins de 2.5 buts'))
+        self.assertEqual(d.recommendation_fields(
+            'Le pronostic de la rédaction pour le match Santos - Coritiba est : victoire de Santos. Belle série.'),
+            ('Santos - Coritiba', 'victoire de Santos'))
+        self.assertEqual(d.recommendation_fields('Notre pronostic Santos - Coritiba : victoire de Santos !'),
+                         ('Santos - Coritiba', 'victoire de Santos'))
+        self.assertIsNone(d.recommendation_fields('Une autre analyse du match'))
+
+
 if __name__ == '__main__':
     unittest.main()

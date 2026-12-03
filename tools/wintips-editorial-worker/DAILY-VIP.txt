@@ -1,78 +1,77 @@
-WinTips — Combiné du jour (pilot, 17 November 2026)
-==================================================
+WinTips — Combiné du jour (owner policy of 3 December 2026)
+===========================================================
 
-The new source is wintips_daily_vip. It produces ONE native coupon, not a
+The source is wintips_daily_vip. It produces ONE native coupon, not a
 journal/article and not an HTML document. No AI generation or translation is
-used. Only explicit SportyTrader editorial conclusions are eligible; their
-automatic probability table is deliberately not interpreted as advice.
+used. The coupon keeps the same stored structure as the pilot (dailyVip
+version 1); only its policy and publishers changed.
 
-Discovery:
-  https://www.sportytrader.com/pronostics/aujourdhui/
+Owner policy (validated by the worker AND by the API before any write):
+  - exactly 3 independent selections;
+  - each selection priced from 1.40 to 1.60 (exact quoted price);
+  - raw decimal product from 3 to 3.5, then rounded half-up to 2 decimals
+    (2.9988 or 3.500016 are refused even though they display as 3.00/3.50);
+  - every kickoff at or after 12:00 GMT on the edition day (Paris calendar
+    day), and more than 30 minutes after the observation;
+  - one named bookmaker for every leg is always preferred (closest to 3.25,
+    Unibet first on ties). Only when no single bookmaker fits are the legs'
+    own named prices combined; the coupon is then labelled "Multi-bookmakers"
+    and each leg keeps its provenance.bookmaker.
+If no verified combination fits, no coupon is published and a later run
+retries. No invented market, fabricated price or stale fallback.
 
-The day index is discovered again on subsequent attempts until the API proves
-that the day's coupon is frozen. Sport sections are visited round-robin, with
-16 event pages at most. A French prediction page must identify exactly two
-participants, a supported sport and a dated hero clock. The corresponding
-odds URL must be explicitly linked by that prediction page. Its own participant
-identities, competition, sport and clock must all agree with the prediction.
-French clocks are interpreted as Europe/Paris and converted to UTC. Ambiguous
-DST times are skipped. Each leg must start more than 30 minutes in the future.
+Publishers (two expert sources, explicit picks only):
+  1. SportyTrader: the author's conclusion on each prediction page, priced on
+     the linked odds page (exact market row, bookmaker table). Discovery reads
+     the daily index, the general index and the sport indexes it advertises
+     (football, basket, tennis, rugby, ...), each once, interleaved by sport;
+     index card clocks pre-filter morning and other-day events.
+  2. RueDesJoueurs expert match pages (/pronostic/<slug>-<id>.html, linked by
+     "Lire l'analyse" from /pronostics/{foot,basket,tennis,rugby,handball,
+     volleyball}.html). The selection is the expert 1N2 box or the single bold
+     conclusion; the price is the author's "(cote à X)" with the bookmaker named
+     right after it ("... chez Unibet"); an unnamed or ambiguous price excludes
+     the event. RDJ clocks are Paris wall time, converted to UTC.
+  Le Petit Journal / Journal du parieur is a FREE product and never feeds the
+  VIP. A fixture already given today by the free journal never enters the VIP.
 
-Supported v1 markets:
-  - full-match participant winner;
-  - football full-match over/under 1.5, 2.5 or 3.5 goals;
-  - football both teams to score, only when the named market is present.
-
-Other recommendations (handicaps, half-time bets, complex conditions, etc.) are
-skipped. A new sport can use the common winner adapter only if its source
-market has unambiguous 1/2 columns. No unrelated price is substituted.
-
-Composition policy:
-  - 2 or 3 distinct fixtures, without a participant appearing in two legs;
-  - one named bookmaker shared by ALL legs;
-  - raw decimal product in [3, 3.5], then rounded to 2 decimals;
-  - deterministic choice closest to 3.25 (tie: fewer legs, then bookmaker/IDs).
-
-This ranking is a composition policy, NOT an estimated success rate. It does
-not promise 5 wins in 7 days. The optional exceptional ceiling of4 is not
-  enabled in v1. If no verified combination fits, no coupon is published and a
-later run retries. No invented market, fabricated price or stale fallback.
+Never the same pick twice:
+  - one fixture fills at most one leg, and a participant never appears in two
+    legs (tolerant spelling: Juventus / Juventus Turin, Efes / Anadolu Efes);
+  - when both publishers give the same fixture: the same pick becomes one
+    candidate (an RDJ price only adds a bookmaker SportyTrader did not show);
+    contradictory experts (1 vs 2, 1 vs N2, over vs under the same line) drop
+    the fixture; compatible different picks stay alternatives, at most one leg.
+  Deciding WHICH side a pick backs stays strict (exact names, catalogue
+  aliases, an appended city or a completed final word only).
 
 Observed prices are timestamped using the actual HTTP observation (also when
-cached). Collector freshness is15 minutes. Source URL hashes stay in the run
-report. Prediction URLs, exact market text, odds URLs, bookmaker and timestamps
-stay in the compact payload. No publisher analysis or HTML is stored in Mongo.
-Settlement is explicitly pending; this module does not infer won/lost from a
-publisher's later changes. A verified results adapter is separate future work.
+cached). Collector freshness is 15 minutes. Prediction URLs, exact market
+text, odds URLs, bookmaker and timestamps stay in the compact payload. No
+publisher analysis or HTML is stored in Mongo. Settlement stays pending.
 
 Scheduling and resource limits:
-  This source is EXPLICIT ONLY: --source wintips_daily_vip. Legacy RDJ default
-  runs exclude it. Use the dedicated timer and the same state output directory
-  to share the existing single-run lock. Maximum33 GETs (1 + 16 + 16), using
-  the fetcher's global timeout/request budget. Suggested dedicated budget:
-  --max-requests 40 --max-seconds 240 --cache-ttl-seconds 600.
-  SportyTrader HTTP cache is isolated under http-cache/sportytrader, pruned
-  after2 days and capped at80 MiB. It does not prune RDJ caches. RAM only lasts
-  for the bounded oneshot process; no models, images or new dependency.
+  Explicit only: --source wintips_daily_vip, dedicated timer, shared state
+  directory and single-run lock. RDJ uses at most 24 requests (6 indexes and
+  16 expert pages), SportyTrader indexes at most 10, then 2 GETs per event
+  (40 events at most), all inside the fetcher's global budget:
+    --max-requests 80 --max-seconds 420 --cache-ttl-seconds 600
+  (systemd TimeoutStartSec 480). If no SportyTrader index can be read and RDJ
+  gave nothing, the run fails as an outage (source_blocked), never "absent".
 
 Local read-only preview (no API changes, notification or publishing):
 
   python -B -m editorial_worker --source wintips_daily_vip --dry-run \
-    --output ./var/daily-vip-preview --max-requests 40 --max-seconds 240
+    --output ./var/daily-vip-preview --max-requests 80 --max-seconds 420
 
-Authenticated configuration/publishing uses the existing /api/internal/
-editorial/config and /import. A configured source.dailyVipState of 'new'
-permits collection; 'frozen' with the canonical sourceId skips all HTTP work.
-Unknown/review_required state stops this source. The API also freezes the
-first valid daily composition transactionally, including concurrent attempts.
-Publishing requires an explicit --publish and a reviewed API release. The
-pilot category is linked to Black Friday; public catalogue previews must not
-expose leg selections. Automatic notifications are disabled for this pilot.
+Authenticated configuration/publishing uses /api/internal/editorial/config and
+/import. dailyVipState 'new' permits collection; 'frozen' with the canonical
+sourceId skips all HTTP work. The API freezes the first valid daily
+composition transactionally.
 
 Tests:
-  python -B -m unittest tests.test_daily_vip
+  python -B -m unittest discover -s tests -p "test_daily_vip*.py"
+  node --test tests/daily-vip-coupon.node-test.cjs tests/daily-vip-odds-precision.node-test.cjs
 
-Fixtures are minimal real SSR fragments captured on17 November2026. Tests
-cover authored-vs-automatic disagreement, exact market columns, wrong event,
-same bookmaker, decimal boundaries, timestamps/DST, immutable snapshot,
-native bilingual labels without model calls, and the actual Node API schema.
+Fixtures are minimal real SSR fragments (SportyTrader, 17 November 2026; RDJ
+Tottenham–Fulham expert page, 3 December 2026).

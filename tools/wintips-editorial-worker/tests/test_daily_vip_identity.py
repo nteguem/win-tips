@@ -2,7 +2,8 @@
 import unittest
 
 from editorial_worker.daily_vip_identity import (
-    _NBA_ALIASES, participant_aliases, recommendation_fixture_matches, resolve_participant, same_participants,
+    _NBA_ALIASES, participant_aliases, recommendation_fixture_matches, resolve_participant, same_fixture,
+    same_participants, similar_participant,
 )
 
 
@@ -218,6 +219,37 @@ class DailyVipIdentityTests(unittest.TestCase):
         self.assertFalse(same_participants(teams('Celtics', 'Boston Celtics'),
                                            teams('Celtics', 'Boston Celtics'), 'basketball'))
         self.assertIsNone(resolve_participant('Celtics', teams('Celtics', 'Boston Celtics'), 'basketball'))
+
+    def test_bounded_editorial_variants_appended_city_and_completed_final_word(self):
+        juve = teams('Juventus', 'Sassuolo')
+        self.assertEqual(resolve_participant('Juventus Turin', juve, 'football'), 'home')
+        self.assertEqual(resolve_participant('Juventus', teams('Juventus Turin', 'Sassuolo'), 'football'), 'home')
+        self.assertTrue(recommendation_fixture_matches('Juventus Turin - Sassuolo', juve, 'football'))
+        self.assertEqual(resolve_participant('Paris Basket', teams('Paris Basketball', 'Monaco'), 'basketball'), 'home')
+        self.assertEqual(resolve_participant('Efes', teams('Anadolu Efes', 'Monaco'), 'basketball'), 'home')
+        self.assertEqual(resolve_participant('FC Barcelone', teams('Barcelone', 'Monaco'), 'basketball'), 'home')
+        # Descriptive words, a missing word, a generic first name or a class
+        # qualifier are never editorial variants.
+        for raw, fixture, sport in [('Juventus ce soir', juve, 'football'), ('Juventus U21', juve, 'football'),
+                                    ('Inter', teams('Inter Milan', 'Lecce'), 'football'),
+                                    ('Paris', teams('Paris Basketball', 'Monaco'), 'basketball'),
+                                    ('Basket', teams('Paris Basketball', 'Monaco'), 'basketball'),
+                                    ('Valencia', teams('Valence', 'Monaco'), 'basketball')]:
+            with self.subTest(raw=raw):
+                self.assertIsNone(resolve_participant(raw, fixture, sport))
+
+    def test_tolerant_similarity_serves_only_deduplication(self):
+        for left, right in [('Juventus', 'Juventus Turin'), ('Efes', 'Anadolu Efes'), ('Valence', 'Valencia'),
+                            ('la Juventus', 'Juventus'), ('Al Hilal', 'Hilal'), ('FC Barcelone', 'Barcelona'),
+                            ('Tottenham', 'Tottenham Hotspur'), ('Sassuolo', 'US Sassuolo')]:
+            with self.subTest(left=left, right=right):
+                self.assertTrue(similar_participant(left, right, 'football'))
+        for left, right in [('Real Madrid', 'Real Sociedad'), ('Manchester City', 'Manchester United'),
+                            ('Chelsea', 'Chelsea U21'), ('Atletico Madrid', 'Real Madrid'), ('Lens', 'Lyon')]:
+            with self.subTest(left=left, right=right):
+                self.assertFalse(similar_participant(left, right, 'football'))
+        self.assertTrue(same_fixture(teams('Juventus Turin', 'Sassuolo'), teams('Juventus', 'US Sassuolo'), 'football'))
+        self.assertFalse(same_fixture(teams('Sassuolo', 'Juventus'), teams('Juventus', 'Sassuolo'), 'football'))
 
     def test_two_item_sequences_are_supported_without_reordering(self):
         self.assertTrue(same_participants(['Besiktas JK', 'PSG'], ['Besiktas', 'Paris SG'], 'football'))

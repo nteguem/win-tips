@@ -29,6 +29,27 @@ def write_json(path, value):
     temporary.replace(path)
 
 
+def free_journal_fixtures(output, edition):
+    """Fixtures the free journal already gave today: never repeated in the VIP.
+
+    Both workers share this state directory. A missing or unreadable payload
+    simply excludes nothing; it never blocks the VIP collection.
+    """
+    fixtures = []
+    for name in ('rdj_petit_journal.json', 'rdj_petit_journal.fr.json'):
+        try:
+            payload = json.loads((Path(output) / 'editions' / edition / name).read_text('utf-8'))
+        except (OSError, ValueError):
+            continue
+        for item in payload.get('items', []) if isinstance(payload, dict) else []:
+            teams = item.get('teams') if isinstance(item, dict) else None
+            if isinstance(teams, dict) and all(isinstance(teams.get(s), dict) and isinstance(teams[s].get('name'), str) for s in ('home', 'away')):
+                sport = item.get('sport', {}).get('key') if isinstance(item.get('sport'), dict) else None
+                fixtures.append({'sourceId': str(item.get('sourceId') or ''), 'sport': sport,
+                                 'teams': {s: {'name': teams[s]['name']} for s in ('home', 'away')}})
+    return fixtures
+
+
 def run_summary(report):
     """Describe the whole run without redefining the legacy any-import flag.
 
@@ -723,6 +744,8 @@ def run(args, *, fetcher=None, now=None, api_client=None, translator=None, clock
                         'issues': [], 'imported': False, 'publishedSourceWindow': closed})
                     continue
                 extra = {}
+                if source == 'wintips_daily_vip':
+                    extra = {'exclude_fixtures': free_journal_fixtures(output, edition)}
                 if source in {'rdj_football_duo', 'rdj_football_goals'}:
                     if ticket_state_error:
                         raise ValueError(ticket_state_error)

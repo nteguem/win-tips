@@ -1315,14 +1315,15 @@ def _dated_combine_links(root, edition):
     return links
 
 
-def collect(source, edition, fetcher, *, now, lead=30, exclude_ids=None, exclude_ticket_fingerprints=None, pinned_ticket=None):
+def collect(source, edition, fetcher, *, now, lead=30, exclude_ids=None, exclude_ticket_fingerprints=None, pinned_ticket=None,
+            exclude_fixtures=None):
     checked(source in SOURCES, "unknown_source")
     checked(date.fromisoformat(edition).isoformat() == edition and now.tzinfo is not None, "date_or_clock_invalid")
     if source == 'wintips_daily_vip':
         from .daily_vip import collect as collect_daily_vip
         refused_before = len(getattr(fetcher, 'budget_refusals', []))
         try:
-            result = collect_daily_vip(edition, fetcher, now=now, lead=lead)
+            result = collect_daily_vip(edition, fetcher, now=now, lead=lead, exclude_fixtures=exclude_fixtures)
         except (ValueError, OSError) as exc:
             result = {'status': 'source_incomplete', 'items': [], 'issues': [
                 {'code': getattr(exc, 'code', 'daily_vip_collection_unavailable')}]}

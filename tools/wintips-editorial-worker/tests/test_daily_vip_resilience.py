@@ -1,6 +1,6 @@
 """Regression coverage for proven events with optional publisher details."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, time as dt_time, timezone
 from decimal import Decimal
 from pathlib import Path
 import unittest
@@ -23,7 +23,12 @@ def observed(name, url):
 
 class ResilienceTests(unittest.TestCase):
     def test_mexico_four_level_trail_and_singular_goal_section_keep_exact_btts_price(self):
-        detail = d.prediction(observed('mexico-prediction.html', MEXICO), MEXICO, '2026-11-18', TODAY)
+        # 02:30 GMT is before the VIP window (from 12:00 GMT): never a leg.
+        with self.assertRaisesRegex(d.DailyVipError, 'event_before_window'):
+            d.prediction(observed('mexico-prediction.html', MEXICO), MEXICO, '2026-11-18', TODAY)
+        # The page parsing itself stays covered with the window opened.
+        with patch.object(d, 'EARLIEST_KICKOFF_UTC', dt_time(0, 0)):
+            detail = d.prediction(observed('mexico-prediction.html', MEXICO), MEXICO, '2026-11-18', TODAY)
         self.assertEqual(detail['competition'], {})
         self.assertEqual(detail['pick']['betType'], 'btts')
         self.assertEqual(detail['startsAtUtc'], '2026-11-18T02:30:00Z')
@@ -56,25 +61,33 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(pick['line'], '200')
         self.assertEqual(pick['side'], '+200')
 
+    def third_leg(self):
+        third = candidate()
+        third.update(sourceId='sp102', teams={'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}},
+                     prices={'Unibet': Decimal('1.45')})
+        return third
+
     def test_aliases_cannot_create_two_legs_for_the_same_participant(self):
         first, second = candidate(), candidate()
         first.update(sourceId='sp100', sport={'key': 'basketball', 'name': 'Basketball'},
                      teams={'home': {'name': 'LA Clippers'}, 'away': {'name': 'Utah Jazz'}},
-                     prices={'Unibet': Decimal('1.60')})
+                     prices={'Unibet': Decimal('1.50')})
         second.update(sourceId='sp101', sport={'key': 'basketball', 'name': 'Basketball'},
                       teams={'home': {'name': 'Clippers'}, 'away': {'name': 'LA Lakers'}},
-                      prices={'Unibet': Decimal('2.00')})
-        self.assertIsNone(d.choose([first, second]))
+                      prices={'Unibet': Decimal('1.50')})
+        self.assertIsNone(d.choose([first, second, self.third_leg()]))
+        second['teams'] = {'home': {'name': 'Boston Celtics'}, 'away': {'name': 'LA Lakers'}}
+        self.assertIsNotNone(d.choose([first, second, self.third_leg()]))
 
     def test_distinct_sports_with_a_shared_club_name_remain_independent(self):
         first, second = candidate(), candidate()
         first.update(sourceId='sp100', sport={'key': 'basketball', 'name': 'Basketball'},
                      teams={'home': {'name': 'Real Madrid'}, 'away': {'name': 'Besiktas'}},
-                     prices={'Unibet': Decimal('1.60')})
+                     prices={'Unibet': Decimal('1.50')})
         second.update(sourceId='sp101', sport={'key': 'football', 'name': 'Football'},
                       teams={'home': {'name': 'Real Madrid'}, 'away': {'name': 'Barcelona'}},
-                      prices={'Unibet': Decimal('2.00')})
-        self.assertIsNotNone(d.choose([first, second]))
+                      prices={'Unibet': Decimal('1.50')})
+        self.assertIsNotNone(d.choose([first, second, self.third_leg()]))
 
     def test_report_distinguishes_unusable_candidates_from_absent_source(self):
         class Fetch:
@@ -85,7 +98,7 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(result['status'], 'candidates_unusable')
         self.assertEqual(result['dailyVipAudit']['discoveredCount'], 1)
         self.assertEqual(result['dailyVipAudit']['verifiedCandidateCount'], 0)
-        with patch.object(d, 'discovery', return_value=[]):
+        with patch.object(d, 'discovery_links', return_value=[]):
             self.assertEqual(d.collect(DAY, Fetch(), now=NOW)['status'], 'source_absent')
 
 

@@ -117,6 +117,43 @@ def _ancestors(node):
         node = node.parent
 
 
+BOOK_HREF = re.compile(r'/book/([a-z0-9-]+)/odds')
+
+
+def bookmaker_table(anchor):
+    """The odds table holding a bookmaker link, in either SportyTrader layout.
+
+    Until 2026-12 the bookmaker link WAS the row (its div children are the
+    price cells). Since then a div.grid row holds the link followed by those
+    cells. Either way the table also holds the single column-heading grid.
+    """
+    if _children(anchor, 'div'):
+        return anchor.parent
+    row = anchor.parent
+    if row is not None and row.tag == 'div' and row.has_class('grid'):
+        return row.parent
+    return None
+
+
+def table_rows(table):
+    """(bookmaker slug, cells) for each bookmaker row directly in this table."""
+    rows = []
+    for child in _children(table):
+        if child.tag == 'a':
+            anchor = child
+        elif child.tag == 'div' and child.has_class('grid'):
+            anchors = [a for a in _children(child, 'a') if BOOK_HREF.fullmatch(a.attrs.get('href') or '')]
+            if len(anchors) != 1:
+                continue
+            anchor = anchors[0]
+        else:
+            continue
+        match = BOOK_HREF.fullmatch(anchor.attrs.get('href') or '')
+        if match:
+            rows.append((match[1], _children(anchor if child.tag == 'a' else child, 'div')))
+    return rows
+
+
 def extract_exact_market_prices(root, pick, teams, sport):
     """Price only verified full-match tables; unsupported markets fail closed.
 
@@ -142,8 +179,8 @@ def extract_exact_market_prices(root, pick, teams, sport):
     from .daily_vip import BOOKMAKERS
     candidates, visited = [], set()
     for anchor in html.find(root, lambda n: n.tag == 'a' and re.fullmatch(r'/book/[a-z0-9-]+/odds', n.attrs.get('href') or '')):
-        table = anchor.parent
-        if id(table) in visited:
+        table = bookmaker_table(anchor)
+        if table is None or id(table) in visited:
             continue
         visited.add(id(table))
         ancestors = list(_ancestors(table))
@@ -199,11 +236,9 @@ def extract_exact_market_prices(root, pick, teams, sport):
         if labels.count(desired) != 1:
             continue
         quotes, conflicting_books = {}, set()
-        for row in _children(table, 'a'):
-            match = re.fullmatch(r'/book/([a-z0-9-]+)/odds', row.attrs.get('href') or '')
-            if not match or match[1] not in BOOKMAKERS:
+        for slug, cells in table_rows(table):
+            if slug not in BOOKMAKERS:
                 continue
-            cells = _children(row, 'div')
             if len(cells) != len(labels) - 1:
                 continue
             raw = html.text(cells[labels.index(desired) - 1].plain())
@@ -215,7 +250,7 @@ def extract_exact_market_prices(root, pick, teams, sport):
                 continue
             if not Decimal('1') < price <= Decimal('20'):
                 continue
-            book = BOOKMAKERS[match[1]]
+            book = BOOKMAKERS[slug]
             if book in conflicting_books:
                 continue
             if book in quotes and quotes[book] != price:

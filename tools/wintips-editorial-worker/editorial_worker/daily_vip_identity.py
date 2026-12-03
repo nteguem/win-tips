@@ -69,6 +69,8 @@ _NBA_ALIASES = (
 _ALIASES = {
     'basketball': _NBA_ALIASES + (
         ('Besiktas', 'Beşiktaş JK', 'BesiktasJK'),
+        ('Anadolu Efes', 'Efes', 'Anadolu Efes Istanbul'),
+        ('Barcelone', 'FC Barcelone', 'FC Barcelona', 'Barcelona'),
     ),
     'football': (
         ('Besiktas', 'Beşiktaş JK', 'BesiktasJK'),
@@ -94,7 +96,7 @@ _WOMEN_CATALOGUE = {
 }
 _WOMEN_SUFFIX = re.compile(r'\s+(?:f|feminin(?:e)?s?|women(?: s)?|dames)$')
 _FIXTURE_SEPARATOR = re.compile(r'[-\u2010-\u2015]|(?<!\w)(?:vs?\.?|contre)(?!\w)', re.I)
-_CLUB_DECORATORS = frozenset({'fc', 'cf', 'fk', 'afc', 'sc', 'ac', 'vfb'})
+_CLUB_DECORATORS = frozenset({'fc', 'cf', 'fk', 'afc', 'sc', 'ac', 'vfb', 'club'})
 
 
 def _sport(value):
@@ -190,6 +192,89 @@ def _fixture_name_variants(aliases, sport):
     return variants
 
 
+# Words that change who plays (youth, reserve, women). Never an extension.
+_CLASS_WORDS = re.compile(r'^(?:u\d{2}|f|b|ii|iii|reserves?|espoirs?|women|feminin(?:e)?s?|dames|jeunes|youth)$')
+# French editorial habit: a club followed by its city ("Juventus Turin",
+# "Bayern Munich"). Bounded list; a generic first name never gains a city.
+_CITY_SUFFIXES = tuple(tuple(_key(city).split()) for city in (
+    'Turin', 'Munich', 'Amsterdam', 'Lisbonne', 'Milan', 'Rome', 'Bergame', 'Le Pirée', 'Eindhoven',
+    'Rotterdam', 'Istanbul', 'Donetsk', 'Kiev', 'Moscou', 'Glasgow', 'Dortmund', 'Francfort', 'Leverkusen',
+    'Brême', 'Berlin', 'Belgrade', 'Zagreb', 'Prague', 'Budapest', 'Athènes', 'Salonique', 'Bruxelles',
+    'Liège', 'Berne', 'Bâle', 'Vienne', 'Tel-Aviv', 'Kaunas', 'Vitoria', 'Bologne', 'Villeurbanne',
+    'Saint-Pétersbourg', 'Naples', 'Florence', 'Gênes', 'Séville', 'Londres'))
+_GENERIC_BASES = frozenset({'real', 'inter', 'sporting', 'athletic', 'atletico', 'racing', 'olympique', 'union',
+                            'dynamo', 'dinamo', 'red star', 'etoile rouge', 'stade', 'as', 'ac', 'fc', 'sc', 'club'})
+
+
+def _editorial_variant(left, right):
+    """A city appended to the whole name, or the final word completed
+    ("Paris Basket" / "Paris Basketball"). Never a missing word, a descriptive
+    word, an article or a class qualifier: those cases stay unresolved."""
+    a, b = left.split(), right.split()
+    if not a or not b or a == b:
+        return False
+    if len(a) == len(b):
+        if a[:-1] != b[:-1]:
+            return False
+        short, long_ = sorted((a[-1], b[-1]), key=len)
+        return len(short) >= 6 and long_.startswith(short) and not _CLASS_WORDS.match(long_)
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    base = ' '.join(short)
+    return (long_[:len(short)] == short and tuple(long_[len(short):]) in _CITY_SUFFIXES
+            and len(base) >= 4 and base not in _GENERIC_BASES)
+
+
+# De-duplication only: leading articles and club decorators of any sport.
+_LEADING_WORDS = frozenset({'la', 'le', 'les', 'l', 'al', 'el', 'the'})
+
+
+def _loose_forms(name, sport):
+    forms = set()
+    for alias in _context_aliases(name, sport):
+        words = alias.split()
+        while len(words) > 1 and (words[0] in _CLUB_DECORATORS or words[0] in _LEADING_WORDS):
+            words = words[1:]
+        while len(words) > 1 and words[-1] in _CLUB_DECORATORS:
+            words = words[:-1]
+        forms.update({alias, ' '.join(words)})
+    return forms
+
+
+def _close_word(left, right):
+    if left == right:
+        return True
+    short, long_ = sorted((left, right), key=len)
+    common = next((i for i, (x, y) in enumerate(zip(left, right)) if x != y), len(short))
+    return (len(short) >= 4 and long_.startswith(short)) or common >= 6
+
+
+def _loosely_extends(left, right):
+    a, b = left.split(), right.split()
+    if not a or not b:
+        return False
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    if len(short[0]) < 3:
+        return False
+    extra = long_[len(short):]
+    prefix = (all(x == y for x, y in zip(short[:-1], long_)) and _close_word(short[-1], long_[len(short) - 1])
+              and not any(_CLASS_WORDS.match(word) for word in extra))
+    suffix = (len(short) < len(long_) and long_[-len(short):] == short and len(short[-1]) >= 4
+              and not any(_CLASS_WORDS.match(word) for word in long_[:-len(short)]))
+    return prefix or suffix
+
+
+def similar_participant(left, right, sport):
+    """Deliberately tolerant: may two spellings name the same participant?
+
+    Used only to keep one fixture or one participant out of two legs, and a
+    free-journal fixture out of the VIP (Juventus / Juventus Turin, Efes /
+    Anadolu Efes, Valence / Valencia). A false match only removes a candidate;
+    it never decides which side a recommendation backs.
+    """
+    a, b = _loose_forms(left, sport), _loose_forms(right, sport)
+    return bool(a & b) or any(_loosely_extends(x, y) for x in a for y in b)
+
+
 def resolve_participant(text, teams, sport):
     """Resolve a whole name inside an already proven fixture, or return None.
 
@@ -203,9 +288,29 @@ def resolve_participant(text, teams, sport):
         return None
     # Canonicalize explicit women's suffixes on the proposed name as well.
     candidates = _fixture_name_variants(participant_aliases(text, sport), sport)
-    matches = [side for side, name in zip(('home', 'away'), names)
-               if candidates & _fixture_name_variants(_context_aliases(name, sport), sport)]
+    sides = [_fixture_name_variants(_context_aliases(name, sport), sport) for name in names]
+    matches = [side for side, variants in zip(('home', 'away'), sides) if candidates & variants]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        return None
+    # Bounded editorial variants (an appended city, a completed final word),
+    # still accepted only when exactly one participant matches.
+    matches = [side for side, variants in zip(('home', 'away'), sides)
+               if any(_editorial_variant(candidate, variant) for candidate in candidates for variant in variants)]
     return matches[0] if len(matches) == 1 else None
+
+
+def same_fixture(left, right, sport):
+    """Two publishers' descriptions of one fixture, both sides in order.
+
+    Tolerant spelling (see similar_participant), but both participants must
+    correspond in home/away order before prices or picks are reconciled.
+    """
+    left_names, right_names = _names(left), _names(right)
+    if not left_names or not right_names:
+        return False
+    return all(similar_participant(x, y, sport) for x, y in zip(left_names, right_names))
 
 
 def recommendation_fixture_matches(raw_fixture, teams, sport):

@@ -3,7 +3,14 @@ const { editionDateFor } = require('./editorialCalendar');
 
 const SOURCE = 'wintips_daily_vip';
 const INDEX_URL = 'https://www.sportytrader.com/pronostics/';
-const POLICY = Object.freeze({ minTotalOdds: 3, targetMaxTotalOdds: 3.5, maxTotalOdds: 3.5 });
+// Owner policy (2026-12-03): exactly three independent selections, each priced
+// 1.40 to 1.60, total 3 to 3.5, every kickoff at or after 12:00 GMT.
+const POLICY = Object.freeze({ minTotalOdds: 3, targetMaxTotalOdds: 3.5, maxTotalOdds: 3.5,
+  minLegOdds: 1.4, maxLegOdds: 1.6, legs: 3, earliestKickoffUtc: '12:00' });
+const LEG_MIN_MILLI = 1400;
+const LEG_MAX_MILLI = 1600;
+const PUBLISHERS = ['SportyTrader', 'RueDesJoueurs', 'SportyTrader + RueDesJoueurs'];
+const RDJ_PREDICTION = /^\/pronostic\/(?!statistiques\/)[^/?#]+-\d{1,12}\.html$/;
 const SPORTS = ['football', 'tennis', 'basketball', 'volleyball', 'handball', 'rugby', 'ice_hockey', 'baseball', 'american_football'];
 const MARKETS = ['match_winner', 'over_under_goals', 'btts', 'double_chance', 'draw_no_bet',
   'handicap', 'over_under_points', 'over_under_games', 'player_points', 'combined_market', 'correct_score'];
@@ -31,6 +38,18 @@ function sourceUrl(value, section = null) {
   if (url.protocol !== 'https:' || url.hostname !== 'www.sportytrader.com' || url.username || url.password || url.port || url.search || url.hash ||
       (section ? !new RegExp(`^/${section}/[a-z0-9-]+-\\d+/$`).test(url.pathname) : url.href !== INDEX_URL)) throw failure('Une URL canonique SportyTrader est requise');
   return url.href;
+}
+// A leg's page: a SportyTrader prediction/odds page or a RueDesJoueurs expert
+// prediction page (whose author quotes the named bookmaker's price).
+function legUrl(value, section) {
+  let url;
+  try { url = new URL(value); } catch (_) { throw failure('URL de source invalide'); }
+  if (url.hostname === 'www.ruedesjoueurs.com') {
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash || !RDJ_PREDICTION.test(url.pathname))
+      throw failure('Une URL canonique RueDesJoueurs est requise');
+    return url.href;
+  }
+  return sourceUrl(value, section);
 }
 function sourceLogo(value) {
   let url;
@@ -96,7 +115,7 @@ function normalizeDailyVip(input, editionDate) {
     if (value.source !== undefined && value.source !== SOURCE || value.editionDate !== undefined && value.editionDate !== editionDate || value.kind !== (leg ? 'match' : 'combine') || value.status !== 'upcoming') throw failure('Identite du combine du jour incoherente');
     const sourceId = text(value.sourceId, 'sourceId');
     if (leg ? !/^[a-z0-9][a-z0-9_-]{0,119}$/i.test(sourceId) : sourceId !== `daily-vip-${editionDate}`) throw failure('Identite quotidienne requise');
-    const out = { source: SOURCE, editionDate, sourceId, sourceUrl: sourceUrl(value.sourceUrl, leg ? 'pronostics' : null), kind: value.kind,
+    const out = { source: SOURCE, editionDate, sourceId, sourceUrl: leg ? legUrl(value.sourceUrl, 'pronostics') : sourceUrl(value.sourceUrl, null), kind: value.kind,
       title: bilingual(value.title, 'title'), summary: bilingual(value.summary || { fr: '', en: '' }, 'summary', 700, true),
       startsAtUtc: instant(value.startsAtUtc, 'startsAtUtc'), status: 'upcoming' };
     if (editionDateFor(out.startsAtUtc) !== editionDate) throw failure('Rencontre hors edition du jour');
@@ -118,18 +137,23 @@ function normalizeDailyVip(input, editionDate) {
       keys(value.teams, ['home', 'away'], 'teams');
       out.teams = { home: team(value.teams.home, 'home'), away: team(value.teams.away, 'away') };
       if (out.teams.home.name.toLowerCase() === out.teams.away.name.toLowerCase()) throw failure('Deux participants distincts requis');
-      keys(value.provenance, ['predictionUrl', 'oddsUrl', 'observedAtUtc', 'market', 'eventClockSourceUrl'], 'provenance');
-      const predictionUrl = sourceUrl(value.provenance.predictionUrl, 'pronostics');
+      keys(value.provenance, ['predictionUrl', 'oddsUrl', 'observedAtUtc', 'market', 'eventClockSourceUrl', 'bookmaker'], 'provenance');
+      const predictionUrl = legUrl(value.provenance.predictionUrl, 'pronostics');
       if (predictionUrl !== out.sourceUrl) throw failure('Source de selection incoherente');
-      const oddsUrl = sourceUrl(value.provenance.oddsUrl, 'cotes');
+      const oddsUrl = legUrl(value.provenance.oddsUrl, 'cotes');
       const eventClockSourceUrl = value.provenance.eventClockSourceUrl;
       if (![predictionUrl, oddsUrl].includes(eventClockSourceUrl)) throw failure('Source horaire incoherente');
       out.provenance = { predictionUrl, oddsUrl, observedAtUtc: instant(value.provenance.observedAtUtc, 'observedAtUtc'),
-        market: text(value.provenance.market, 'provenance.market', 300), eventClockSourceUrl };
+        market: text(value.provenance.market, 'provenance.market', 300), eventClockSourceUrl,
+        bookmaker: text(value.provenance.bookmaker, 'provenance.bookmaker', 80) };
       if (Date.parse(out.provenance.observedAtUtc) >= Date.parse(out.startsAtUtc)) throw failure('Cote observee apres le depart');
+      const legOdds = oddsUnits(out.selection.odds, 3);
+      if (legOdds < LEG_MIN_MILLI || legOdds > LEG_MAX_MILLI) throw failure('Chaque selection doit etre cotee entre 1,40 et 1,60');
+      if (Date.parse(out.startsAtUtc) < Date.parse(`${editionDate}T${POLICY.earliestKickoffUtc}:00Z`))
+        throw failure('Les rencontres du combine commencent a partir de 12h00 GMT');
       return out;
     }
-    if (out.selection.betType !== 'accumulator' || !Array.isArray(value.legs) || value.legs.length < 2 || value.legs.length > 3) throw failure('Deux ou trois selections sont requises');
+    if (out.selection.betType !== 'accumulator' || !Array.isArray(value.legs) || value.legs.length !== POLICY.legs) throw failure('Trois selections sont requises');
     out.legs = value.legs.map(item => normalize(item, true));
     const eventIdentity = item => [item.teams.home.name.toLowerCase(), item.teams.away.name.toLowerCase()].sort().join('|') + '|' + item.startsAtUtc;
     if (new Set(out.legs.map(item => item.sourceId)).size !== out.legs.length || new Set(out.legs.map(eventIdentity)).size !== out.legs.length) throw failure('Evenement duplique');
@@ -147,12 +171,16 @@ function normalizeDailyVip(input, editionDate) {
     if (productHundredths !== scaledOdd) throw failure('La cote combinee doit etre le produit des cotes entre 3 et 3,5');
     keys(value.dailyVip, ['version', 'publisher', 'bookmaker', 'observedAtUtc', 'policy', 'result'], 'dailyVip');
     keys(value.dailyVip.policy, Object.keys(POLICY), 'policy');
-    if (value.dailyVip.version !== 1 || value.dailyVip.publisher !== 'SportyTrader' || Object.entries(POLICY).some(([key, expected]) => value.dailyVip.policy[key] !== expected)) throw failure('Politique quotidienne invalide');
+    if (value.dailyVip.version !== 1 || !PUBLISHERS.includes(value.dailyVip.publisher) || Object.entries(POLICY).some(([key, expected]) => value.dailyVip.policy[key] !== expected)) throw failure('Politique quotidienne invalide');
     keys(value.dailyVip.result, ['status'], 'result');
     if (value.dailyVip.result.status !== 'pending') throw failure('Le resultat initial doit rester a suivre');
     const observedAtUtc = instant(value.dailyVip.observedAtUtc, 'dailyVip.observedAtUtc');
     if (Date.parse(observedAtUtc) !== Math.max(...out.legs.map(item => Date.parse(item.provenance.observedAtUtc)))) throw failure('Date de releve incoherente');
-    out.dailyVip = { version: 1, publisher: 'SportyTrader', bookmaker: text(value.dailyVip.bookmaker, 'bookmaker', 80), observedAtUtc,
+    // One bookmaker for every leg, or the explicit multi-bookmaker label.
+    const books = [...new Set(out.legs.map(item => item.provenance.bookmaker))];
+    const bookmaker = text(value.dailyVip.bookmaker, 'bookmaker', 80);
+    if (bookmaker !== (books.length === 1 ? books[0] : 'Multi-bookmakers')) throw failure('Bookmaker du combine incoherent');
+    out.dailyVip = { version: 1, publisher: value.dailyVip.publisher, bookmaker, observedAtUtc,
       policy: { ...POLICY }, result: { status: 'pending' } };
     return out;
   };

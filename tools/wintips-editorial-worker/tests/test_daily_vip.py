@@ -37,14 +37,16 @@ def candidate(name='denmark', url=DENMARK):
 
 
 def test_coupon():
-    # Synthetic third event is for pure arithmetic validation, not a published
-    # prediction. Real source discovery is exercised separately below.
+    # Zverev keeps its real Unibet 1.40. Denmark's real 1.38 is below the 1.40
+    # floor, so its price and the synthetic third event are for arithmetic and
+    # contract validation only, not published predictions.
     first, second = candidate('zverev', ZVEREV), candidate()
+    second['prices'] = {'Unibet': Decimal('1.50')}
     third = deepcopy(second)
     third.update(sourceId='sp999999', sourceUrl='https://www.sportytrader.com/pronostics/test-third-999999/',
                  oddsUrl='https://www.sportytrader.com/cotes/test-third-999999/',
                  teams={'home': {'name': 'Third home'}, 'away': {'name': 'Third away'}},
-                 prices={'Unibet': Decimal('1.62')})
+                 prices={'Unibet': Decimal('1.55')})
     return d.compose(d.choose([first, second, third]), DAY)
 
 
@@ -117,30 +119,22 @@ class DailyVipTests(unittest.TestCase):
             '<img src="https://static.sportytrader.com/icons/countries/20x20/germany_1.webp" alt="Allemagne"></div>').root.children[0]
         self.assertEqual(d.participant(node)['logo'], 'https://static.sportytrader.com/icons/countries/20x20/germany_1.webp')
 
-    def test_discovery_deduplicates_bounded_canonical_match_links(self):
+    def test_discovery_deduplicates_canonical_match_links(self):
         root = Document('<a href="/pronostics/football/">Football</a><a href="' + ZVEREV + '">Z</a>'
                         '<a href="' + ZVEREV + '">Z again</a>'
                         '<a href="https://evil.test/pronostics/x-12/">bad</a>'
                         + ''.join(f'<a href="/pronostics/test-{n}/">x</a>' for n in range(30))).root
-        links = d.discovery(root)
+        links = d.discovery_links(root)
         self.assertEqual(links[0], ZVEREV)
-        self.assertEqual(len(links), d.MAX_CANDIDATES)
+        self.assertEqual(len(links), 31)
         self.assertEqual(len(set(links)), len(links))
+        self.assertFalse(any('evil.test' in link or link.endswith('/football/') for link in links))
 
     def test_missing_author_conclusion_does_not_use_probability_table(self):
         source = entry('denmark-prediction', DENMARK)
         source['body'] = source['body'].replace('Notre pronostic', 'Une autre analyse')
         with self.assertRaisesRegex(d.DailyVipError, 'editorial_recommendation_missing'):
             d.prediction(source, DENMARK, DAY, NOW)
-
-    def test_discovery_round_robins_sports_when_football_has_many_cards(self):
-        def group(prefix, count):
-            return '<div class="pronostics-wrapper">' + ''.join(
-                f'<a href="/pronostics/{prefix}-{n}/">x</a>' for n in range(count)) + '</div>'
-        root = Document(group('football', 30) + group('tennis', 3) + group('basket', 3)).root
-        links = d.discovery(root)
-        self.assertEqual(links[:3], [d.HOST + f'/pronostics/{sport}-0/' for sport in ('football', 'tennis', 'basket')])
-        self.assertEqual(len(links), d.MAX_CANDIDATES)
 
     def test_unsupported_conclusion_is_skipped_not_rewritten(self):
         source = entry('denmark-prediction', DENMARK)
@@ -199,23 +193,27 @@ class DailyVipTests(unittest.TestCase):
 
     def test_common_bookmaker_decimal_total_and_no_correlated_legs(self):
         coupon = test_coupon()
-        self.assertEqual(coupon['selection']['totalOdds'], 3.13)
+        # 1.40 x 1.50 x 1.55 = 3.255, rounded half-up for display.
+        self.assertEqual(coupon['selection']['totalOdds'], 3.26)
         self.assertEqual(coupon['dailyVip']['bookmaker'], 'Unibet')
+        self.assertEqual(coupon['dailyVip']['publisher'], 'SportyTrader')
+        self.assertEqual([leg['selection']['odds'] for leg in coupon['legs']], [1.4, 1.5, 1.55])
+        self.assertEqual([leg['provenance']['bookmaker'] for leg in coupon['legs']], ['Unibet'] * 3)
         d.validate(coupon, DAY, NOW)
         first, second = candidate('zverev', ZVEREV), candidate()
-        second['prices'] = {'Other bookmaker': Decimal('2.3')}
-        self.assertIsNone(d.choose([first, second]))
+        second['prices'] = {'Unibet': Decimal('1.50')}
         same = deepcopy(first)
-        same.update(sourceId='same-fixture-another-page', prices={'Unibet': Decimal('2.3')})
-        self.assertIsNone(d.choose([first, same]))
+        same.update(sourceId='same-fixture-another-page', prices={'Unibet': Decimal('1.55')})
+        self.assertIsNone(d.choose([first, second, same]))
 
-    def test_no_forced_quota_or_silent_max_four_exception(self):
+    def test_exactly_three_legs_and_no_forced_quota(self):
         first, second = candidate('zverev', ZVEREV), candidate()
-        first['prices'] = {'Unibet': Decimal('1.5')}
-        second['prices'] = {'Unibet': Decimal('2.5')}
+        second['prices'] = {'Unibet': Decimal('1.50')}
+        # Two verified legs are never published as a smaller coupon, and the
+        # real Denmark price (1.38) is never lifted into the policy range.
         self.assertIsNone(d.choose([first, second]))
-        with self.assertRaisesRegex(d.DailyVipError, 'exception_not_enabled'):
-            d.choose([first, second], maximum=Decimal('4'))
+        self.assertIsNone(d.choose([first, candidate()]))
+        self.assertEqual(d.LEG_COUNT, 3)
 
     def test_improper_total_or_stale_payload_cannot_be_delivered(self):
         coupon = test_coupon()
@@ -293,7 +291,7 @@ class DailyVipTests(unittest.TestCase):
         self.assertEqual(drains, [{'dryRun': False, 'source': d.SOURCE}])
         self.assertEqual(report['notificationsAccepted'], 2)
         self.assertTrue(report['notificationsSent'])
-        self.assertEqual(posted[0]['items'][0]['selection']['totalOdds'], 3.13)
+        self.assertEqual(posted[0]['items'][0]['selection']['totalOdds'], 3.26)
         self.assertEqual(report['sources'][0]['translationPolicy'], 'native-labels-no-prose-v1')
 
     def test_frozen_native_coupon_retries_failed_notifications_without_fetch_or_model(self):

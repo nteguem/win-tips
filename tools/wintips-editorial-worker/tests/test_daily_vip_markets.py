@@ -2,7 +2,7 @@
 from decimal import Decimal
 import unittest
 
-from editorial_worker.daily_vip_markets import parse_recommendation as parse, extract_exact_market_prices as prices, DailyVipMarketError
+from editorial_worker.daily_vip_markets import parse_recommendation as parse, extract_exact_market_prices as prices, DailyVipMarketError, bookmaker_table, table_rows
 from editorial_worker.vendor.rdj_collector import Document
 
 
@@ -96,6 +96,36 @@ class MarketTests(unittest.TestCase):
         prop = parse('Luka Doncic marque plus de 29.5 points', self.teams, 'basketball')
         with self.assertRaisesRegex(DailyVipMarketError, 'exact_market_price_unavailable'):
             prices(Document(fragment).root, prop, self.teams, 'basketball')
+
+
+class BookmakerLayoutTests(unittest.TestCase):
+    def test_legacy_link_rows_and_december_2026_grid_rows_give_the_same_prices(self):
+        legacy = ('<div><div class="grid font-semibold"><span>Bookmaker</span><span>1</span><span>2</span></div>'
+                  '<a href="/book/unibet/odds"><div>1.50</div><div>2.40</div></a>'
+                  '<a href="/book/winamax/odds"><div>1.48</div><div>2.45</div></a></div>')
+        grid = ('<div><div class="grid font-semibold"><span>Bookmaker</span><span>1</span><span>2</span></div>'
+                '<div class="grid"><a href="/book/unibet/odds"><img alt="Unibet"></a><div>1.50</div><div>2.40</div></div>'
+                '<div class="grid"><a href="/book/winamax/odds"><img alt="Winamax"></a><div>1.48</div><div>2.45</div></div></div>')
+        for body in (legacy, grid):
+            with self.subTest(layout='grid' if 'class="grid"><a' in body else 'legacy'):
+                root = Document(body).root
+                anchor = next(n for n in _walk(root) if n.tag == 'a')
+                rows = table_rows(bookmaker_table(anchor))
+                self.assertEqual([(book, [c.plain().strip() for c in cells]) for book, cells in rows],
+                                 [('unibet', ['1.50', '2.40']), ('winamax', ['1.48', '2.45'])])
+
+    def test_a_row_with_two_bookmaker_links_is_not_guessed(self):
+        body = ('<div><div class="grid"><a href="/book/unibet/odds"></a><a href="/book/betclic/odds"></a>'
+                '<div>1.50</div></div></div>')
+        anchor = next(n for n in _walk(Document(body).root) if n.tag == 'a')
+        self.assertEqual(table_rows(bookmaker_table(anchor)), [])
+
+
+def _walk(node):
+    yield node
+    for child in getattr(node, 'children', []):
+        if hasattr(child, 'tag'):
+            yield from _walk(child)
 
 
 if __name__ == '__main__':
