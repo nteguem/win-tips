@@ -1,0 +1,27 @@
+# WinTips AI: check the newest delivery of the owner's PC against SportyTrader
+# and write its verdict for the mailbox. Off unless WINTIPS_EDITORIAL_AI_MODE
+# is shadow or on in /etc/wintips-editorial-worker.env. Never publishes.
+[Unit]
+Description=WinTips AI delivery check (SportyTrader, verdict only)
+After=network-online.target
+ConditionPathExists=/etc/wintips-editorial-worker.env
+ConditionPathIsDirectory=/var/lib/wintips-ai/inbox
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/var/www/wintips/api/tools/wintips-editorial-worker
+EnvironmentFile=/etc/wintips-editorial-worker.env
+ExecStart=/usr/bin/python3 -B -m editorial_worker.ai_delivery verify --output /var/lib/wintips-editorial-worker
+# 3 = delivery rejected, 4 = SportyTrader unavailable (retried): both are normal outcomes.
+SuccessExitStatus=3 4
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/wintips-editorial-worker /var/lib/wintips-ai/verdicts
+RestrictSUIDSGID=true
+MemoryMax=512M
+CPUQuota=100%
+TimeoutStartSec=300

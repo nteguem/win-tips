@@ -1,0 +1,11 @@
+[Unit]
+Description=WinTips AI delivery checks every 2 minutes, 08:00-11:58 UTC (retries)
+
+[Timer]
+OnCalendar=*-*-* 08..11:00/2:00 UTC
+AccuracySec=10s
+Persistent=false
+Unit=wintips-ai-verify.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,216 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "edition",
+    "free",
+    "vip",
+    "notes"
+  ],
+  "properties": {
+    "edition": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "free": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "legs",
+        "totalOdds"
+      ],
+      "properties": {
+        "legs": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sport",
+              "competition",
+              "home",
+              "away",
+              "kickoffUtc",
+              "selection",
+              "odds",
+              "bookmaker",
+              "sportyTraderUrl",
+              "rationale",
+              "rationaleEn"
+            ],
+            "properties": {
+              "sport": {
+                "type": "string",
+                "enum": [
+                  "football",
+                  "basketball",
+                  "tennis",
+                  "rugby",
+                  "ice_hockey",
+                  "handball",
+                  "volleyball"
+                ],
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "competition": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "home": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "away": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "kickoffUtc": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$",
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "selection": {
+                "type": "string",
+                "maxLength": 120,
+                "description": "Un pari de la liste markets de ce match, recopié exactement"
+              },
+              "odds": {
+                "type": "number",
+                "minimum": 1.01,
+                "maximum": 20,
+                "description": "Une cote du menu pour ce pari"
+              },
+              "bookmaker": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "Le bookmaker de cette cote dans le menu"
+              },
+              "sportyTraderUrl": {
+                "type": "string",
+                "pattern": "^https://www\\.sportytrader\\.com/pronostics/[a-z0-9-]+-[0-9]{1,12}/$",
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "rationale": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "rationaleEn": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "totalOdds": {
+          "type": "number"
+        }
+      }
+    },
+    "vip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "legs",
+        "totalOdds"
+      ],
+      "properties": {
+        "legs": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sport",
+              "competition",
+              "home",
+              "away",
+              "kickoffUtc",
+              "selection",
+              "odds",
+              "bookmaker",
+              "sportyTraderUrl",
+              "rationale",
+              "rationaleEn"
+            ],
+            "properties": {
+              "sport": {
+                "type": "string",
+                "enum": [
+                  "football",
+                  "basketball",
+                  "tennis",
+                  "rugby",
+                  "ice_hockey",
+                  "handball",
+                  "volleyball"
+                ],
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "competition": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "home": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "away": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "kickoffUtc": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z$",
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "selection": {
+                "type": "string",
+                "maxLength": 120,
+                "description": "Un pari de la liste markets de ce match, recopié exactement"
+              },
+              "odds": {
+                "type": "number",
+                "minimum": 1.01,
+                "maximum": 20,
+                "description": "Une cote du menu pour ce pari"
+              },
+              "bookmaker": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "Le bookmaker de cette cote dans le menu"
+              },
+              "sportyTraderUrl": {
+                "type": "string",
+                "pattern": "^https://www\\.sportytrader\\.com/pronostics/[a-z0-9-]+-[0-9]{1,12}/$",
+                "description": "Recopié exactement du match choisi dans le menu"
+              },
+              "rationale": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "rationaleEn": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        },
+        "totalOdds": {
+          "type": "number"
+        }
+      }
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 600
+    }
+  }
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check a WinTips AI delivery as soon as the mailbox stores it
+
+[Path]
+PathChanged=/var/lib/wintips-ai/inbox
+Unit=wintips-ai-verify.service
+
+[Install]
+WantedBy=paths.target

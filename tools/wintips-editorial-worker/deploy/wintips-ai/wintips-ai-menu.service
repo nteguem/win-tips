@@ -1,0 +1,26 @@
+# WinTips AI: the day's menu for the owner's PC. SportyTrader refuses AI
+# assistants, so Claude never reads it: this root worker, which already reads
+# SportyTrader for the VIP, lists the day's proven fixtures and observed odds.
+# Off unless WINTIPS_EDITORIAL_AI_MODE is shadow or on. Never publishes.
+[Unit]
+Description=WinTips AI menu (fixtures and odds proven on SportyTrader)
+After=network-online.target
+ConditionPathExists=/etc/wintips-editorial-worker.env
+ConditionPathIsDirectory=/var/lib/wintips-ai/verdicts
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/var/www/wintips/api/tools/wintips-editorial-worker
+EnvironmentFile=/etc/wintips-editorial-worker.env
+ExecStart=/usr/bin/python3 -B -m editorial_worker.ai_delivery menu --output /var/lib/wintips-editorial-worker
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/wintips-editorial-worker /var/lib/wintips-ai/verdicts
+RestrictSUIDSGID=true
+MemoryMax=512M
+CPUQuota=100%
+TimeoutStartSec=600

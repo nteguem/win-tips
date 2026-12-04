@@ -442,14 +442,19 @@ def recommendation(root, teams, sport):
     raise DailyVipError('daily_vip_recommended_market_unsupported')
 
 
-def prediction(entry, url, edition, now, lead=30):
+def event_identity(entry, url, edition, now, lead=30):
+    """The proven event of one prediction page (sport, teams, UTC kickoff), not its pick."""
     root, observed = document(entry, url, now)
     sport, competition = breadcrumb(root, url)
     teams, start = hero(root)
     require(start.astimezone(paris_timezone()).date().isoformat() == edition, 'daily_vip_wrong_edition')
     require(start >= earliest_kickoff(edition), 'daily_vip_event_before_window')
     require(start > now + timedelta(minutes=lead), 'daily_vip_event_started_or_too_close')
-    pick = recommendation(root, teams, sport['key'])
+    return root, observed, sport, competition, teams, start
+
+
+def odds_link(root):
+    """The single odds page that a prediction page links to for its own event."""
     links = set()
     for n in html.find(root, lambda n: n.tag == 'a' and n.attrs.get('data-trans') in {
             'global.match.odds.tab %sport%', 'tips.all.odds.link %homeTeam% %awayTeam%'}):
@@ -457,7 +462,13 @@ def prediction(entry, url, edition, now, lead=30):
             links.add(canonical_url(n.attrs.get('href'), kind='odds'))
         except DailyVipError:
             continue
-    odds_url = one(list(links), 'daily_vip_event_odds_link_missing_or_ambiguous')
+    return one(list(links), 'daily_vip_event_odds_link_missing_or_ambiguous')
+
+
+def prediction(entry, url, edition, now, lead=30):
+    root, observed, sport, competition, teams, start = event_identity(entry, url, edition, now, lead)
+    pick = recommendation(root, teams, sport['key'])
+    odds_url = odds_link(root)
     return {'origin': 'sportytrader', 'sourceId': 'sp' + PREDICTION_PATH.fullmatch(urlsplit(url).path)[1], 'sourceUrl': url,
             'editionDate': edition, 'teams': teams, 'sport': sport, 'competition': competition,
             'startsAtUtc': utc_text(start), 'pick': pick, 'oddsUrl': odds_url,

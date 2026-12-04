@@ -1,0 +1,11 @@
+[Unit]
+Description=WinTips AI menu, hourly 07:35-10:35 UTC (rebuilt once older than 100 minutes)
+
+[Timer]
+OnCalendar=*-*-* 07..10:35:00 UTC
+AccuracySec=30s
+Persistent=false
+Unit=wintips-ai-menu.service
+
+[Install]
+WantedBy=timers.target
