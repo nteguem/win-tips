@@ -57,6 +57,19 @@ def free_journal_deadline(edition):
     return datetime.fromisoformat(edition + 'T' + FREE_JOURNAL_DEADLINE_UTC + ':00+00:00')
 
 
+def free_card_words(item):
+    """A free-journal card's own French words: title, pick and prose."""
+    def french(value):
+        value = value.get('fr') if isinstance(value, dict) else None
+        return value if isinstance(value, str) else ''
+    selection = item.get('selection') if isinstance(item.get('selection'), dict) else {}
+    blocks = item['analysis'].get('fr') if isinstance(item.get('analysis'), dict) else None
+    paragraphs = [text for block in blocks if isinstance(block, dict) and isinstance(block.get('paragraphs'), list)
+                  for text in block['paragraphs'] if isinstance(text, str)] if isinstance(blocks, list) else []
+    return {'title': french(item.get('title')), 'pick': french(selection.get('label')),
+            'prose': '\n'.join(dict.fromkeys(text for text in [french(item.get('summary'))] + paragraphs if text))}
+
+
 def free_journal_fixtures(output, edition):
     """Fixtures the free journal already gave today: never repeated in the VIP.
 
@@ -69,12 +82,19 @@ def free_journal_fixtures(output, edition):
             payload = json.loads((Path(output) / 'editions' / edition / name).read_text('utf-8'))
         except (OSError, ValueError):
             continue
-        for item in payload.get('items', []) if isinstance(payload, dict) else []:
-            teams = item.get('teams') if isinstance(item, dict) else None
+        items = payload.get('items') if isinstance(payload, dict) else None
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            teams = item.get('teams')
+            sport = item.get('sport', {}).get('key') if isinstance(item.get('sport'), dict) else None
             if isinstance(teams, dict) and all(isinstance(teams.get(s), dict) and isinstance(teams[s].get('name'), str) for s in ('home', 'away')):
-                sport = item.get('sport', {}).get('key') if isinstance(item.get('sport'), dict) else None
                 fixtures.append({'sourceId': str(item.get('sourceId') or ''), 'sport': sport,
                                  'teams': {s: {'name': teams[s]['name']} for s in ('home', 'away')}})
+            elif any((words := free_card_words(item)).values()):
+                # A card without proven teams (production id '<edition>-card-N')
+                # still names its match in its own words (daily_vip.free_fixture).
+                fixtures.append({'sourceId': str(item.get('sourceId') or ''), 'sport': sport, **words})
     return fixtures
 
 

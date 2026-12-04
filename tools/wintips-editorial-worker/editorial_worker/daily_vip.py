@@ -20,7 +20,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from .calendar import paris_timezone
 from .http import FetchError
 from .vendor import rdj_collector as html
-from .daily_vip_identity import recommendation_fixture_matches, same_participants, same_fixture, similar_participant
+from .daily_vip_identity import (recommendation_fixture_matches, same_participants, same_fixture, similar_participant,
+                                 participant_named)
 from .daily_vip_markets import parse_recommendation, extract_exact_market_prices, DailyVipMarketError, bookmaker_table, table_rows
 from . import daily_vip_rdj
 
@@ -790,20 +791,58 @@ def merge(primary, secondary, issues):
     return [c for index, c in enumerate(result) if index not in dropped]
 
 
+def free_sport(value):
+    """The VIP key of a free-journal sport; None when it names no VIP sport.
+
+    The shared journal collector writes 'hockey' where the VIP writes
+    'ice_hockey', and the literal 'sport' when no breadcrumb proved one.
+    """
+    if not isinstance(value, str):
+        return None
+    key = SPORTS[value][0] if value in SPORTS else value
+    return key if key in {vip for vip, _ in SPORTS.values()} else None
+
+
+# A card title names its fixture only as exactly two sides around a spaced
+# separator ("Lens — Nice", "Lens - Nice", "Lens vs Nice"); a hyphen inside a
+# name ("Saint-Étienne") never splits it.
+TITLE_SEPARATOR = re.compile(r'\s+(?:[-\u2010-\u2015]|vs?\.?|contre)\s+', re.I)
+
+
+def title_sides(title):
+    sides = [side.strip() for side in TITLE_SEPARATOR.split(title)] if isinstance(title, str) else []
+    return sides if len(sides) == 2 and all(sides) else None
+
+
 def free_fixture(candidate, free):
     """A fixture already given in the free journal never enters the VIP.
 
     One edition day: a participant of a free-journal fixture (either order,
-    tolerant spelling) means the same match.
+    tolerant spelling) means the same match. Only another known VIP sport sets
+    a free fixture apart; an unknown one compares participants alone (a false
+    match only removes a candidate).
+
+    A card without proven teams (production id '<edition>-card-N') is read in
+    its own words: a title of exactly two sides is a fixture as above; one
+    participant named in its pick, or both named in its prose, is the same
+    match too, even when the title split in two (a heading such as "Top 14 -
+    12e journée" names no team). participant_named reads whole words only,
+    never a generic word or a shared city alone.
     """
     sport = candidate['sport']['key']
+    names = [candidate['teams'][side]['name'] for side in ('home', 'away')]
     for fixture in free:
-        teams = fixture.get('teams') if isinstance(fixture, dict) else None
-        if not isinstance(teams, dict) or fixture.get('sport') not in (None, sport):
+        if not isinstance(fixture, dict) or free_sport(fixture.get('sport')) not in (None, sport):
             continue
-        names = [teams.get(side, {}).get('name') for side in ('home', 'away')]
-        if any(isinstance(name, str) and similar_participant(name, candidate['teams'][side]['name'], sport)
-               for name in names for side in ('home', 'away')):
+        teams = fixture.get('teams')
+        proven = isinstance(teams, dict)
+        sides = ([teams[side].get('name') if isinstance(teams.get(side), dict) else None for side in ('home', 'away')]
+                 if proven else title_sides(fixture.get('title')))
+        if sides and any(isinstance(side, str) and similar_participant(side, name, sport)
+                         for side in sides for name in names):
+            return True
+        if not proven and (any(participant_named(fixture.get('pick'), name, sport) for name in names)
+                           or all(participant_named(fixture.get('prose'), name, sport) for name in names)):
             return True
     return False
 
@@ -814,6 +853,9 @@ def collect(edition, fetcher, *, now, lead=30, exclude_fixtures=None):
     current = lambda: now + timedelta(seconds=time.monotonic() - started)
     require(date.fromisoformat(edition).isoformat() == edition, 'daily_vip_edition_invalid')
     free = [f for f in (exclude_fixtures or []) if isinstance(f, dict)]
+    # Only a bare RDJ page id skips a page unread. Production free-journal ids
+    # are '<edition>-card-N' (plain_journal.collect_text): those cards are
+    # excluded after reading, by teams or by their own words (free_fixture).
     free_ids = {str(f['sourceId']) for f in free if f.get('sourceId')}
     first_request = getattr(fetcher, 'requests', 0)
 

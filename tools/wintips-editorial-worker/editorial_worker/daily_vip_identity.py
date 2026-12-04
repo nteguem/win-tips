@@ -329,3 +329,109 @@ def recommendation_fixture_matches(raw_fixture, teams, sport):
                 and resolve_participant(away, teams, sport) == 'away'):
             matches += 1
     return matches == 1
+
+
+# Free text (a free-journal card without proven teams) names a participant
+# only through these bounded rules; see participant_named.
+# Words that never name a participant on their own ("FC", "United", "Real",
+# "Club", "Saint"): decorators, articles, generic club words and sports.
+_GENERIC_WORDS = (_CLUB_DECORATORS | _LEADING_WORDS | {word for base in _GENERIC_BASES for word in base.split()}
+                  | {'united', 'city', 'town', 'county', 'saint', 'st', 'sankt', 'sport', 'sports', 'rugby', 'foot',
+                     'football', 'basket', 'basketball', 'hockey', 'handball', 'volley', 'volleyball'})
+# City names several clubs carry ("Real Madrid", "Atlético Madrid"): alone,
+# they never name one participant. Bounded list, like _CITY_SUFFIXES.
+_SHARED_CITIES = frozenset(_key(city) for city in (
+    'Paris', 'Madrid', 'Milan', 'Rome', 'Turin', 'Gênes', 'Séville', 'Manchester', 'Londres', 'Sheffield',
+    'Bristol', 'Nottingham', 'Glasgow', 'Édimbourg', 'Dundee', 'Lisbonne', 'Istanbul', 'Athènes', 'Salonique',
+    'Belgrade', 'Prague', 'Vienne', 'Berlin', 'Munich', 'Moscou', 'Kiev', 'Bucarest', 'Sofia', 'Zagreb',
+    'Budapest', 'Tel-Aviv', 'Bruxelles', 'Rotterdam', 'Buenos Aires', 'São Paulo', 'Rio de Janeiro',
+    'Los Angeles', 'New York'))
+_TEXT_WORD = re.compile(r'[^\W_]+')
+# What binds two written words into one name ("Real Madrid", "l'Inter",
+# "Saint-Étienne"): one run of spaces, an apostrophe or a hyphen, never
+# " - ", a comma or a full stop.
+_NAME_BINDING = re.compile(r"[ \u00a0\u202f]+|['\u2019]|[-\u2010\u2011]")
+
+
+def _generic(form):
+    return all(word in _GENERIC_WORDS or _CLASS_WORDS.match(word) for word in form.split())
+
+
+def _text_forms(name, sport):
+    """The participant's complete names, and the shorter forms the tolerant
+    rules above already accept for it.
+
+    Complete: its aliases, a leading or trailing decorator written on the
+    other side ("AC Milan" / "Milan AC"). Shorter: decorators or articles
+    dropped ("Juventus FC" -> "Juventus"), leading words before a final word
+    of four letters or more ("AS Roma" -> "Roma"), an appended city ("Lazio
+    Rome" -> "Lazio") or trailing generic words ("Newcastle United" ->
+    "Newcastle"); never generic words only, never a shared city alone.
+    """
+    complete = set(_context_aliases(name, sport))
+    for alias in list(complete):
+        words = alias.split()
+        if len(words) > 1 and words[0] in _CLUB_DECORATORS:
+            complete.add(' '.join(words[1:] + words[:1]))
+        if len(words) > 1 and words[-1] in _CLUB_DECORATORS:
+            complete.add(' '.join(words[-1:] + words[:-1]))
+    shorter = set(_loose_forms(name, sport))
+    for alias in _context_aliases(name, sport):
+        words = alias.split()
+        for cut in range(1, len(words)):
+            head, tail = ' '.join(words[:cut]), ' '.join(words[cut:])
+            if _loosely_extends(tail, alias):
+                shorter.add(tail)
+            if _editorial_variant(head, alias) or (_generic(tail) and _loosely_extends(head, alias)):
+                shorter.add(head)
+    return complete, {form for form in shorter - complete if not _generic(form) and form not in _SHARED_CITIES}
+
+
+def _text_words(text):
+    """(folded word, capitalised, bound to the previous word) for each word."""
+    text = unicodedata.normalize('NFC', text)
+    words, end = [], None
+    for match in _TEXT_WORD.finditer(text):
+        bound = end is not None and _NAME_BINDING.fullmatch(text[end:match.start()]) is not None
+        for index, word in enumerate(_key(match.group()).split()):
+            words.append((word, not match.group()[0].islower(), bound or index > 0))
+        end = match.end()
+    return words
+
+
+def participant_named(text, name, sport):
+    """Does free text (a free-journal card without proven teams) name this
+    participant? Deliberately bounded: never looser than similar_participant.
+
+    A mention is a form of _text_forms written as whole words, accents and
+    case folded, its first word capitalised; a class qualifier written after
+    it ("France U21" for France) is another participant. A shorter form, or
+    a complete name made of generic words ("Inter"), must also stand as a
+    name of its own: not after another club's generic word ("Real Madrid" for
+    Atlético Madrid) and not before another capitalised word ("Paris SG" for
+    Paris FC, "Inter Miami" for Inter), except a decorator or an appended
+    city ("Juventus Turin" for Juventus FC).
+    """
+    if not isinstance(text, str) or not isinstance(name, str):
+        return False
+    words = _text_words(text)
+    folded = [word for word, _, _ in words]
+    complete, shorter = _text_forms(name, sport)
+    own = {word for form in complete | shorter for word in form.split()}
+    for form in complete | shorter:
+        parts = form.split()
+        bounded = form in shorter or _generic(form)
+        for start in range(len(words) - len(parts) + 1):
+            end = start + len(parts)
+            if folded[start:end] != parts or not words[start][1]:
+                continue
+            after = folded[end] if end < len(words) and words[end][2] else None
+            if after and after not in own and _CLASS_WORDS.match(after):
+                continue
+            if bounded and start and words[start][2] and folded[start - 1] in _GENERIC_WORDS - _LEADING_WORDS - own:
+                continue
+            if (bounded and after and words[end][1] and after not in own | _CLUB_DECORATORS
+                    and not any(tuple(folded[end:end + len(city)]) == city for city in _CITY_SUFFIXES)):
+                continue
+            return True
+    return False
