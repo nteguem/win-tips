@@ -378,9 +378,16 @@ class TeamlessFreeCardTests(unittest.TestCase):
             with self.subTest(text=text, name=name):
                 self.assertFalse(participant_named(text, name, 'football'))
         self.assertFalse(participant_named('Il le doit à son fils.', 'Arthur Fils', 'tennis'))
-        # A city alone never names a franchise (76ers, Union, Flyers...).
-        self.assertFalse(participant_named('Victoire Philadelphie (prolongations incluses)', 'Philadelphie 76ers',
-                                           'basketball'))
+        # An NBA city names its own franchise in a basketball card only, never
+        # another club of that city, and Los Angeles never names either one.
+        for text, name, sport in (('Victoire Toronto Maple Leafs', 'Toronto Raptors', 'basketball'),
+                                  ('Victoire Philadelphia Union', 'Philadelphia 76ers', 'basketball'),
+                                  ('Victoire Los Angeles', 'LA Lakers', 'basketball'),
+                                  ('Victoire LA', 'LA Clippers', 'basketball'),
+                                  ('Victoire Toronto', 'Toronto Raptors', 'ice_hockey'),
+                                  ('Victoire Dallas', 'Houston Rockets', 'basketball')):
+            with self.subTest(text=text, name=name):
+                self.assertFalse(participant_named(text, name, sport))
         # A participant's own shorter names still count (real picks and prose).
         for text, name, sport in (('Victoire Juventus de 2 buts ou plus', 'Juventus FC', 'football'),
                                   ('Match nul ou Victoire Atalanta', 'Atalanta Bergame', 'football'),
@@ -389,7 +396,17 @@ class TeamlessFreeCardTests(unittest.TestCase):
                                   ('Victoire Inter de 2 buts ou plus', 'Inter', 'football'),
                                   ('Fils remporte au moins un set', 'Arthur Fils', 'tennis'),
                                   ('Victoire Sixers', 'Philadelphie 76ers', 'basketball'),
-                                  ('Victoire Mechelen', 'KV Mechelen', 'football')):
+                                  ('Victoire Mechelen', 'KV Mechelen', 'football'),
+                                  # Real NBA picks of the free journal (30/10, 23/11, 10/11, 02/11).
+                                  ('Victoire Toronto', 'Toronto Raptors', 'basketball'),
+                                  ('Victoire Philadelphie (prolongations incluses)', 'Philadelphie 76ers', 'basketball'),
+                                  ('Victoire Philadelphie (prolongations incluses)', 'Philadelphia 76ers', 'basketball'),
+                                  ('Victoire OKC', 'Oklahoma City Thunder', 'basketball'),
+                                  ('Denver mène à la mi-temps et gagne le match', 'Denver Nuggets', 'basketball'),
+                                  ('Victoire New York', 'New York Knicks', 'basketball'),
+                                  ('Victoire Charlotte', 'Charlotte Bobcats', 'basketball'),
+                                  ('Victoire Hornets', 'Charlotte Bobcats', 'basketball'),
+                                  ('Victoire Portland', 'Portland Trailblazers', 'basketball')):
             with self.subTest(text=text, name=name):
                 self.assertTrue(participant_named(text, name, sport))
 

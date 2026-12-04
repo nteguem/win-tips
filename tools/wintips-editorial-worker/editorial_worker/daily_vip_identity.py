@@ -346,6 +346,27 @@ _SHARED_CITIES = frozenset(_key(city) for city in (
     'Belgrade', 'Prague', 'Vienne', 'Berlin', 'Munich', 'Moscou', 'Kiev', 'Bucarest', 'Sofia', 'Zagreb',
     'Budapest', 'Tel-Aviv', 'Bruxelles', 'Rotterdam', 'Buenos Aires', 'São Paulo', 'Rio de Janeiro',
     'Los Angeles', 'New York'))
+# Free text only, basketball only: the city a current NBA franchise goes by in
+# French and English picks and prose ("Victoire Toronto", "Denver mène à la
+# mi-temps"). A city keeps the guards of a shorter form, so "Toronto Maple
+# Leafs" or "Philadelphia Union" still name another club. Los Angeles and LA
+# name two franchises and are never one of them.
+_NBA_CITIES = {
+    'Atlanta Hawks': ('Atlanta',), 'Boston Celtics': ('Boston',), 'Brooklyn Nets': ('Brooklyn',),
+    'Charlotte Hornets': ('Charlotte',), 'Chicago Bulls': ('Chicago',), 'Cleveland Cavaliers': ('Cleveland',),
+    'Dallas Mavericks': ('Dallas',), 'Denver Nuggets': ('Denver',), 'Detroit Pistons': ('Detroit',),
+    'Golden State Warriors': ('Golden State',), 'Houston Rockets': ('Houston',), 'Indiana Pacers': ('Indiana',),
+    'Memphis Grizzlies': ('Memphis',), 'Miami Heat': ('Miami',), 'Milwaukee Bucks': ('Milwaukee',),
+    'Minnesota Timberwolves': ('Minnesota',),
+    'New Orleans Pelicans': ('New Orleans', 'Nouvelle-Orléans', 'La Nouvelle-Orléans'),
+    'New York Knicks': ('New York',), 'Oklahoma City Thunder': ('Oklahoma City', 'OKC'),
+    'Orlando Magic': ('Orlando',), 'Philadelphia 76ers': ('Philadelphia', 'Philadelphie', 'Philly'),
+    'Phoenix Suns': ('Phoenix',), 'Portland Trail Blazers': ('Portland',), 'Sacramento Kings': ('Sacramento',),
+    'San Antonio Spurs': ('San Antonio',), 'Toronto Raptors': ('Toronto',), 'Utah Jazz': ('Utah',),
+    'Washington Wizards': ('Washington',)}
+# Names RDJ still prints for two current franchises.
+_NBA_TEXT_NAMES = {'Charlotte Hornets': ('Charlotte Bobcats',),
+                   'Portland Trail Blazers': ('Portland Trailblazers', 'Trailblazers')}
 _TEXT_WORD = re.compile(r'[^\W_]+')
 # What binds two written words into one name ("Real Madrid", "l'Inter",
 # "Saint-Étienne"): one run of spaces, an apostrophe or a hyphen, never
@@ -384,7 +405,17 @@ def _text_forms(name, sport):
                 shorter.add(tail)
             if _editorial_variant(head, alias) or (_generic(tail) and _loosely_extends(head, alias)):
                 shorter.add(head)
-    return complete, {form for form in shorter - complete if not _generic(form) and form not in _SHARED_CITIES}
+    shorter = {form for form in shorter - complete if not _generic(form) and form not in _SHARED_CITIES}
+    if _sport(sport) == 'basketball':
+        aliases = _context_aliases(name, sport)
+        for names in _NBA_ALIASES:
+            keys = {_key(value) for value in names + _NBA_TEXT_NAMES.get(names[0], ())}
+            if aliases & keys:
+                # New York is unique in the NBA, unlike in football.
+                cities = {_key(city) for city in _NBA_CITIES.get(names[0], ())}
+                complete |= keys - cities
+                shorter |= cities - complete
+    return complete, shorter
 
 
 def _text_words(text):
