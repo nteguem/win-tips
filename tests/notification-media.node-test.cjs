@@ -43,6 +43,18 @@ test('public filenames cannot escape the media directory', () => {
   assert.equal(media.mediaFilename('12345678-1234-1234-1234-123456789012.png'), true);
 });
 
+test('upload ceiling agrees with the 512 KiB renderer already installed on Android', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'notification-media-limit-'));
+  const bytes = Buffer.alloc(512 * 1024 + 1);
+  const original = Buffer.from(pixel.split(',')[1], 'base64');
+  original.copy(bytes, 0, 0, 33);
+  original.copy(bytes, bytes.length - 12, original.length - 12);
+  try {
+    await assert.rejects(media.saveMedia('data:image/png;base64,' + bytes.toString('base64'), { directory: root, origin: 'https://api.wintips-expert.com' }), { statusCode: 400 });
+    assert.deepEqual(await fs.readdir(root), []);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
 test('upload and public download routes are bounded and admin protected', async () => {
   const source = await fs.readFile(path.join(__dirname, '../src/api/routes/common/notificationRoutes.js'), 'utf8');
   assert(source.indexOf("router.get('/media/:filename'") < source.indexOf('router.use(adminAuth.protect)'));

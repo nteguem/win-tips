@@ -3,19 +3,19 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { AppError } = require('../../../utils/AppError');
-const MAX_BYTES = 1024 * 1024;
+const MAX_BYTES = 512 * 1024;
 const directory = () => path.resolve(process.env.NOTIFICATION_MEDIA_DIR || path.join(process.cwd(), '..', 'notification-media'));
 const mediaFilename = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg|webp)$/.test(value);
 
 function decodeImage(value) {
   if (typeof value !== 'string' || value.length > Math.ceil(MAX_BYTES / 3) * 4 + 50) {
-    throw new AppError('Image requise : JPG, PNG ou WebP, 1 Mo maximum.', 400);
+    throw new AppError('Image requise : JPG, PNG ou WebP, 512 Ko maximum.', 400);
   }
   const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
   if (!match) throw new AppError('Format d’image invalide. Utilise JPG, PNG ou WebP.', 400);
   const bytes = Buffer.from(match[2], 'base64');
   if (!bytes.length || bytes.length > MAX_BYTES || bytes.toString('base64') !== match[2]) {
-    throw new AppError('Image invalide ou supérieure à 1 Mo.', 400);
+    throw new AppError('Image invalide ou supérieure à 512 Ko.', 400);
   }
   let mimeType;
   if (bytes.length >= 45 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
