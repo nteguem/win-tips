@@ -40,7 +40,7 @@ function load(relative, dependencies, extras = {}) {
 }
 
 function harness() {
-  const calls = [], adminLookups = [];
+  const calls = [], adminLookups = [], uploads = [];
   const authService = load('api/services/common/authService.js', {
     jsonwebtoken: jwt, '../../../utils/AppError': { AppError, ErrorCodes }
   }, { process: { env: secrets } });
@@ -62,7 +62,13 @@ function harness() {
     }]));
   const router = load('api/routes/common/notificationRoutes.js', {
     express, '../../controllers/common/notificationController': controller,
-    '../../middlewares/admin/adminAuth': adminAuth
+    '../../middlewares/admin/adminAuth': adminAuth,
+    'express-rate-limit': require('express-rate-limit'),
+    '../../../utils/catchAsync': catchAsync,
+    '../../services/push/notificationMedia': {
+      mediaFilename: () => false,
+      async saveMedia(value) { uploads.push(value); return { url: 'https://example.com/image.png' }; }
+    }
   });
   const app = express();
   app.use(express.json());
@@ -70,8 +76,20 @@ function harness() {
   app.use((error, req, res, next) => {
     res.status(error.statusCode || 500).json({ success: false, errorCode: error.errorCode || 'QA_ERROR' });
   });
-  return { app, calls, adminLookups };
+  return { app, calls, adminLookups, uploads };
 }
+
+test('media upload requires the existing valid active admin JWT before any storage', async () => {
+  for (const value of ['', token('QA_USER', 'user'), token('QA_DISABLED_ADMIN'), token('QA_ACTIVE_ADMIN', 'admin', { expiresIn: -1 })]) {
+    const h = harness();
+    const result = await request(h.app).post('/api/notifications/media').set('Authorization', 'Bearer ' + value).send({ dataUrl: 'fixture' });
+    assert.equal(result.status, 401);
+    assert.deepEqual(h.uploads, []);
+  }
+  const h = harness();
+  await request(h.app).post('/api/notifications/media').set('Authorization', 'Bearer ' + token('QA_ACTIVE_ADMIN')).send({ dataUrl: 'fixture' }).expect(201);
+  assert.deepEqual(h.uploads, ['fixture']);
+});
 
 for (const [method, route, controller] of routeCases) {
   test(`${method.toUpperCase()} ${route}: absent admin token cannot reach controller`, async () => {

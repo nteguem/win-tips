@@ -5,7 +5,7 @@
 const { createHash } = require('node:crypto');
 const { notificationText } = require('./localizedText');
 const { preferredLanguage } = require('../common/devicePreferences');
-const { nativeMessage, buttonLabel } = require('./nativeNotificationActions');
+const { nativeMessage, buttonLabel, imageForLanguage } = require('./nativeNotificationActions');
 
 // Canaux Android par type métier. Ils doivent exister CÔTÉ APP (créés en Kotlin au
 // démarrage) ; un canal déclaré ici mais absent de l'app fait retomber Android sur
@@ -94,6 +94,8 @@ function buildFcmMessage(notification, target) {
     else delete extra.button_text;
   }
 
+  const image = imageForLanguage(notification.publicImage, preferredLanguage(target));
+
   const message = {
     token: target.fcmToken,
 
@@ -130,6 +132,7 @@ function buildFcmMessage(notification, target) {
         // Omit a tag when the caller has no event identity: unrelated messages
         // must never replace one another under a shared "undefined" identity.
         ...(tag ? { tag } : {}),
+        ...(image ? { imageUrl: image } : {}),
         // Les 5 densités de ic_stat_onesignal_default.png existent déjà dans les
         // 7 APK et sont des silhouettes alpha valides : réutilisables tel quel.
         // C'est la seule des deux régressions d'affichage réparable côté serveur.

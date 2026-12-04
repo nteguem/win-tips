@@ -2,9 +2,25 @@
 const express = require('express');
 const notificationController = require('../../controllers/common/notificationController');
 const adminAuth = require('../../middlewares/admin/adminAuth');
+const rateLimit = require('express-rate-limit');
+const media = require('../../services/push/notificationMedia');
+const catchAsync = require('../../../utils/catchAsync');
 
 const router = express.Router();
+// Public immutable images contain no user data or VIP picks. Uploads require
+// admin authentication; generated filenames cannot address arbitrary files.
+router.get('/media/:filename', (req, res) => {
+  if (!media.mediaFilename(req.params.filename)) return res.sendStatus(404);
+  res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  return res.sendFile(req.params.filename, { root: media.directory(), dotfiles: 'deny', maxAge: '365d', immutable: true }, error => {
+    if (error && !res.headersSent) res.sendStatus(error.statusCode === 404 ? 404 : 500);
+  });
+});
 router.use(adminAuth.protect);
+router.post('/media', rateLimit({ windowMs: 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }), catchAsync(async (req, res) => {
+  const result = await media.saveMedia(req.body?.dataUrl);
+  res.status(201).json({ success: true, data: result });
+}));
 
 /**
  * @route POST /api/notifications/send
