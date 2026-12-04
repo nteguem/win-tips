@@ -238,10 +238,29 @@ class FreeJournalExclusionTests(unittest.TestCase):
         self.assertIn({'url': found[0]['sourceUrl'], 'code': 'daily_vip_free_journal_fixture'}, result['issues'])
 
 
+LYON_NANTES = {'sourceId': '1', 'sport': {'key': 'football'},
+               'teams': {'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}}}
+# Production shape (plain_journal.collect_text): every item is an article with
+# an '<edition>-<rdjId>' id; teams are present only when proven.
+ARTICLE_LYON_NANTES = {'sourceId': DAY + '-5795544', 'kind': 'article', 'sport': {'key': 'football', 'name': 'football'},
+                       'teams': {'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}}}
+# Production, edition 2026-12-04: the free worker wrote exactly this file at
+# 23:02 UTC, hours before RDJ published the day's Petit Journal.
+PLACEHOLDER = {'source': 'rdj_petit_journal', 'editionDate': DAY, 'items': []}
+
+
+def write_free_journal(folder, files):
+    """Payloads of DAY by file name: a str is written as is, anything else as JSON."""
+    path = Path(folder) / 'editions' / DAY
+    for name, value in files.items():
+        path.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(value if isinstance(value, str) else json.dumps(value), 'utf-8')
+
+
 class FreeJournalWaitTests(unittest.TestCase):
     """The VIP is composed after the day's free journal, so it can exclude it."""
 
-    def run_vip(self, now, *, journal):
+    def run_vip(self, now, *, journal, files=None):
         calls = []
 
         def collect(source, edition, fetcher, **kwargs):
@@ -254,6 +273,7 @@ class FreeJournalWaitTests(unittest.TestCase):
                 (path / 'rdj_petit_journal.json').write_text(json.dumps({'items': [
                     {'sourceId': '1', 'sport': {'key': 'football'},
                      'teams': {'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}}}]}), 'utf-8')
+            write_free_journal(folder, files or {})
             args = SimpleNamespace(edition=DAY, minimum_lead_minutes=30, publish=False, source=[d.SOURCE],
                                    output=folder, api_base=None, translate=False)
             with patch.object(runner, 'collect', side_effect=collect):
@@ -277,6 +297,68 @@ class FreeJournalWaitTests(unittest.TestCase):
     def test_after_the_deadline_the_vip_never_waits_longer(self):
         _, calls = self.run_vip(datetime(2026, 11, 17, 10, 0, tzinfo=timezone.utc), journal=False)
         self.assertEqual(calls, [[]])
+
+    def test_only_a_published_journal_of_the_edition_ends_the_wait(self):
+        real = {'source': 'rdj_petit_journal', 'editionDate': DAY, 'items': [LYON_NANTES]}
+        cases = [
+            ('missing', {}, False),
+            ('overnight placeholder', {'rdj_petit_journal.fr.json': PLACEHOLDER}, False),
+            ('placeholder in both files', {name: PLACEHOLDER for name in runner.FREE_JOURNAL_FILES}, False),
+            ('malformed', {'rdj_petit_journal.fr.json': '{"items": [{"sourceId"'}, False),
+            ('not an object', {'rdj_petit_journal.json': [LYON_NANTES]}, False),
+            ('items not a list', {'rdj_petit_journal.json': dict(real, items={'1': LYON_NANTES})}, False),
+            ('no items', {'rdj_petit_journal.json': {'source': 'rdj_petit_journal', 'editionDate': DAY}}, False),
+            ('wrong edition', {'rdj_petit_journal.fr.json': dict(real, editionDate='2026-11-16')}, False),
+            ('real journal', {'rdj_petit_journal.fr.json': real}, True),
+            ('production article journal', {'rdj_petit_journal.fr.json': dict(real, items=[ARTICLE_LYON_NANTES])}, True),
+            ('payload without editionDate', {'rdj_petit_journal.json': {'items': [LYON_NANTES]}}, True),
+            ('one valid file is enough', {'rdj_petit_journal.json': '{not json', 'rdj_petit_journal.fr.json': real}, True),
+        ]
+        for label, files, expected in cases:
+            with self.subTest(label), TemporaryDirectory() as folder:
+                write_free_journal(folder, files)
+                self.assertIs(runner.free_journal_collected(folder, DAY), expected)
+        with TemporaryDirectory() as folder:
+            # Unreadable: a directory where the payload should be.
+            (Path(folder) / 'editions' / DAY / 'rdj_petit_journal.json').mkdir(parents=True)
+            self.assertIs(runner.free_journal_collected(folder, DAY), False)
+
+    def test_vip_waits_while_only_the_overnight_placeholder_exists(self):
+        # The 23:05 UTC run is the production incident; 09:55 UTC is the last wait.
+        for at in (datetime(2026, 11, 16, 23, 5, tzinfo=timezone.utc), datetime(2026, 11, 17, 9, 55, tzinfo=timezone.utc)):
+            with self.subTest(at=at):
+                report, calls = self.run_vip(at, journal=False, files={'rdj_petit_journal.fr.json': PLACEHOLDER})
+                self.assertEqual(calls, [])
+                self.assertEqual(report['sources'][0]['status'], 'awaiting_free_journal')
+                self.assertEqual(report['sources'][0]['awaitingUntilUtc'], '2026-11-17T10:00:00Z')
+                self.assertFalse(report['blocked'])
+
+    def test_vip_waits_for_a_malformed_or_other_day_journal(self):
+        other_day = {'source': 'rdj_petit_journal', 'editionDate': '2026-11-16', 'items': [LYON_NANTES]}
+        for label, files in (('malformed', {'rdj_petit_journal.fr.json': '{"items": [{"sourceId"'}),
+                             ('wrong edition', {'rdj_petit_journal.json': other_day})):
+            with self.subTest(label):
+                report, calls = self.run_vip(datetime(2026, 11, 16, 23, 5, tzinfo=timezone.utc), journal=False, files=files)
+                self.assertEqual(calls, [])
+                self.assertEqual(report['sources'][0]['status'], 'awaiting_free_journal')
+                self.assertFalse(report['blocked'])
+
+    def test_vip_runs_on_the_real_journal_and_excludes_its_fixture(self):
+        teams = {'home': {'name': 'Lyon'}, 'away': {'name': 'Nantes'}}
+        for item, source_id in ((LYON_NANTES, '1'), (ARTICLE_LYON_NANTES, DAY + '-5795544')):
+            with self.subTest(source_id):
+                real = {'source': 'rdj_petit_journal', 'editionDate': DAY, 'items': [item]}
+                report, calls = self.run_vip(datetime(2026, 11, 17, 8, 30, tzinfo=timezone.utc), journal=False,
+                                             files={'rdj_petit_journal.fr.json': real})
+                self.assertEqual(report['sources'][0]['status'], 'no_eligible_combination')
+                self.assertEqual(calls, [[{'sourceId': source_id, 'sport': 'football', 'teams': teams}]])
+
+    def test_after_the_deadline_a_placeholder_never_holds_the_vip(self):
+        report, calls = self.run_vip(datetime(2026, 11, 17, 10, 0, tzinfo=timezone.utc), journal=False,
+                                     files={'rdj_petit_journal.fr.json': PLACEHOLDER})
+        self.assertEqual(report['sources'][0]['status'], 'no_eligible_combination')
+        self.assertEqual(calls, [[]])
+        self.assertFalse(report['blocked'])
 
 
 class HealthTests(unittest.TestCase):

@@ -38,7 +38,19 @@ FREE_JOURNAL_FILES = ('rdj_petit_journal.json', 'rdj_petit_journal.fr.json')
 
 
 def free_journal_collected(output, edition):
-    return any((Path(output) / 'editions' / edition / name).is_file() for name in FREE_JOURNAL_FILES)
+    # A file is not proof: the runner writes its payload on every collection,
+    # including an empty placeholder written just after Paris midnight, hours
+    # before RDJ publishes the day's Petit Journal. Only a readable payload of
+    # this edition with at least one item ends the wait.
+    for name in FREE_JOURNAL_FILES:
+        try:
+            payload = json.loads((Path(output) / 'editions' / edition / name).read_text('utf-8'))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(payload, dict) and payload.get('editionDate', edition) == edition
+                and isinstance(payload.get('items'), list) and payload['items']):
+            return True
+    return False
 
 
 def free_journal_deadline(edition):
