@@ -14,8 +14,7 @@ const deviceSchema = new mongoose.Schema({
   playerId: {
     type: String,
     unique: true,
-    sparse: true,
-    default: null
+    sparse: true
   },
   
   // --- Migration OneSignal -> FCM ---------------------------------------
@@ -94,6 +93,7 @@ const deviceSchema = new mongoose.Schema({
   deviceLanguage: { type: String, enum: ['fr', 'en'], default: undefined },
   notificationsEnabled: { type: Boolean, default: true },
   editorialSchemaVersion: { type: Number, enum: [1], default: undefined },
+  nativeNotificationActionsVersion: { type: Number, enum: [0, 1, 2], default: 0 },
   
   isActive: {
     type: Boolean,

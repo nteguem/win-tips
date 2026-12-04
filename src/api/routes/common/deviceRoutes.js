@@ -8,7 +8,7 @@ const router = express.Router();
  * Routes publiques
  */
 // Enregistrer un device (invité ou connecté)
-router.post('/register', deviceController.registerDevice);
+router.post('/register', userAuth.optional, deviceController.registerDevice);
 
 // Accuse de reception : publique, sans authentification. L'app l'appelle depuis
 // son handler d'arriere-plan, ou aucun token utilisateur n'est disponible.

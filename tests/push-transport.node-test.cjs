@@ -57,10 +57,11 @@ function transport(rows, { response } = {}) {
       find(query) {
         filters.push(query);
         return {
-          select() { return this; }, lean() { return this; },
+          select(fields) { this.fields = fields; return this; }, lean() { return this; },
           async *cursor() {
             for (const row of rows) {
               if (row.isActive === false) continue;
+              if (query.notificationsEnabled?.$ne === false && row.notificationsEnabled === false) continue;
               if (query.deviceId?.$in && !query.deviceId.$in.includes(row.deviceId)) continue;
               yield row;
             }
@@ -273,4 +274,29 @@ test('concurrent opt-in retry claims retain the existing atomic compare-and-set'
     [{ deviceId: 'fixture-device', provider: 'fcm' }], { retryFailures: true })));
   assert.equal(results.reduce((sum, result) => sum + result.size, 0), 1);
   assert.equal(fixture.deliveries.get(msgId).attempts, 2);
+});
+
+test('every audience respects opt-out before delivery claims, including explicit targets without an option', async () => {
+  for (const targeting of [{}, { deviceIds: ['enabled', 'disabled', 'legacy'] }, { userIds: ['member'] }, { playerIds: ['player'] }]) {
+    const h = transport([
+      { deviceId: 'enabled', fcmToken: 'token-on', notificationsEnabled: true },
+      { deviceId: 'disabled', fcmToken: 'token-off', notificationsEnabled: false },
+      { deviceId: 'legacy', fcmToken: 'token-old' },
+    ]);
+    const result = await h.service.send('wintips', TEXT, { targeting });
+    assert.deepEqual(h.filters[0].notificationsEnabled, { $ne: false });
+    assert.equal(result.fcm, 2);
+    assert.deepEqual([...h.deliveries.values()].map(row => row.deviceId), ['enabled', 'legacy']);
+    assert.deepEqual(h.calls.flatMap(call => call.targets.map(row => row.deviceId)), ['enabled', 'legacy']);
+  }
+});
+
+test('transport carries native platform/capability to the actual payload builder in a mixed audience', async () => {
+  const h = transport([{ deviceId: 'native', fcmToken: 'token-new', platform: 'android', nativeNotificationActionsVersion: 2 },
+    { deviceId: 'legacy', fcmToken: 'token-old', platform: 'android' }]);
+  await h.service.send('wintips', { ...TEXT, extra: { action: 'claim_offer', button_text: { fr: 'Profiter de l’offre', en: 'Get the offer' } } });
+  const messages = h.calls[0].messages;
+  assert.equal(messages[0].notification, undefined); assert.equal(messages[0].data.native_actions_v, '1');
+  assert.equal(messages[0].data.native_button_label, 'Profiter de l’offre');
+  assert.ok(messages[1].notification);
 });

@@ -2,6 +2,20 @@
 const deviceService = require('../../services/common/deviceService');
 const catchAsync = require('../../../utils/catchAsync');
 
+function registrationView(device, authenticated) {
+  const data = typeof device.toJSON === 'function' ? device.toJSON() : { ...device };
+  // Clients already know their submitted token. A public deviceId must never
+  // reveal a previous recipient token or an attached account identifier.
+  delete data.fcmToken;
+  delete data.fcmTokenSource;
+  delete data.fcmTokenUpdatedAt;
+  if (!authenticated) {
+    delete data.user;
+    delete data.playerId;
+  }
+  return data;
+}
+
 class DeviceController {
   
   /**
@@ -25,7 +39,7 @@ class DeviceController {
     // fcmToken et manufacturer sont optionnels : une app non mise a jour
     // continue de n'envoyer que playerId, le contrat reste retrocompatible.
     const { deviceId, playerId, platform, deviceInfo, fcmToken, manufacturer,
-      language, appLanguage, deviceLanguage, notificationsEnabled, editorialSchemaVersion } = req.body;
+      language, appLanguage, deviceLanguage, notificationsEnabled, editorialSchemaVersion, nativeNotificationActionsVersion } = req.body;
     const userId = req.user ? req.user.id : null;
 
     const device = await deviceService.registerDevice({
@@ -40,12 +54,13 @@ class DeviceController {
       deviceLanguage,
       notificationsEnabled,
       editorialSchemaVersion,
+      nativeNotificationActionsVersion,
       user: userId
     });
     
     res.status(200).json({
       success: true,
-      data: device
+      data: registrationView(device, Boolean(userId))
     });
   });
   
@@ -61,7 +76,7 @@ class DeviceController {
   unlinkDevice = catchAsync(async (req, res) => {
     const { deviceId } = req.body;
     
-    const device = await deviceService.unlinkDeviceFromUser(deviceId);
+    const device = await deviceService.unlinkDeviceFromUser(deviceId, req.user?.id);
     
     res.status(200).json({ success: true, data: device });
   });
@@ -70,7 +85,7 @@ class DeviceController {
     const { deviceId } = req.params;
     const updateData = req.body;
     
-    const device = await deviceService.updateDevice(deviceId, updateData);
+    const device = await deviceService.updateDevice(deviceId, updateData, req.user?.id);
     
     res.status(200).json({ success: true, data: device });
   });
@@ -78,7 +93,7 @@ class DeviceController {
   deactivateDevice = catchAsync(async (req, res) => {
     const { deviceId } = req.params;
     
-    const device = await deviceService.deactivateDevice(deviceId);
+    const device = await deviceService.deactivateDevice(deviceId, req.user?.id);
     
     res.status(200).json({ success: true, data: device });
   });

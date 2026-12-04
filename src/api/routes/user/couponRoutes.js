@@ -2,6 +2,7 @@ const express = require('express');
 const couponController = require('../../controllers/user/couponController');
 const userAuth = require('../../middlewares/user/userAuth');
 const vipAccess = require('../../middlewares/user/checkSubscription');
+const { couponTierQuery } = require('../../services/common/couponTierQuery');
 
 const router = express.Router();
 
@@ -13,9 +14,10 @@ const router = express.Router();
  *    l'état de la porte AdMob sur les catégories free gatées.
  */
 const conditionalVipMiddleware = (req, res, next) => {
-  const isVip = req.query.isVip === 'true';
+  const isVip = couponTierQuery(req.query.isVip);
+  if (isVip === null) return res.status(400).json({ success: false, message: 'isVip must be true or false' });
 
-  if (isVip) {
+  if (isVip === 'true') {
     userAuth.protect(req, res, (authErr) => {
       if (authErr) return next(authErr);
       vipAccess.checkCouponsVipAccess(req, res, next);
@@ -37,6 +39,11 @@ const conditionalVipMiddleware = (req, res, next) => {
  */
 
 // Récupérer tous les coupons avec middleware conditionnel
+// These public endpoints expose navigation metadata or a freshly settled win;
+// the ordinary catalogue below retains its authentication and category rights.
+router.get('/winning/:ticketId', require('../../controllers/user/publicWinningCouponController'));
+router.get('/:id/preview', require('../../controllers/user/couponNotificationTargetController'));
+
 router.get('/', conditionalVipMiddleware, couponController.getCoupons);
 
 // Récupérer l'historique des tickets avec middleware conditionnel

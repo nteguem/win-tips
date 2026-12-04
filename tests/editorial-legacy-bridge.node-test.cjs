@@ -24,6 +24,7 @@ function coupons(cat) {
   const ticket = { _id: 'real-ticket', category: cat, isVisible: true, predictions: [], date: new Date('2026-10-22T12:00:00Z'), status: 'pending' };
   const state = { access: false };
   const controller = load('src/api/controllers/user/couponController.js', {
+    '../../services/common/couponTierQuery': require('../src/api/services/common/couponTierQuery'),
     '../../services/common/ticketService': { getTickets: async () => ({ data: [ticket], pagination: {} }), getTicketById: async () => ticket, getTicketsByDateRange: async () => [ticket] },
     '../../services/user/subscriptionService': { getUserVipCategories: async () => state.access ? [cat] : [], hasAccessToCategory: async () => state.access, getActiveSubscriptions: async () => [] },
     '../../services/common/accessGateService': { categoryIsGated: value => !!value.accessGate, countCategoryUnlocks: async () => new Map(), publicOption: value => value, buildState: () => null },

@@ -1,3 +1,4 @@
+const { couponTierQuery } = require('../../services/common/couponTierQuery');
 const TicketService = require('../../services/common/ticketService');
 const subscriptionService = require('../../services/user/subscriptionService');
 const accessGateService = require('../../services/common/accessGateService');
@@ -11,12 +12,14 @@ class CouponController {
   // Récupérer la liste des coupons (tickets visibles)
   async getCoupons(req, res) {
     try {
+      const isVip = couponTierQuery(req.query.isVip);
+      if (isVip === null) return res.status(400).json({ success: false, message: 'isVip must be true or false' });
+      if (isVip === 'true' && !req.user?._id) return res.status(401).json({ success: false, message: 'Authentication required' });
       const { 
         page = 1, 
         limit = 150, 
         category = null, 
         date = null,
-        isVip = null, // true, false ou null (tous)
         lang = 'fr' // Langue par défaut : français
       } = req.query;
 
@@ -49,7 +52,7 @@ class CouponController {
         // Pour les coupons gratuits : seulement les catégories non-VIP
         filteredData = filteredData.filter(ticket => !ticket.category.isVip);
       }
-      // Si isVip === null, on garde tous les tickets (comportement par défaut)
+      // Omitted tier means free, never all subscription categories.
 
       // ===== AD-UNLOCK GATE : déterminer l'état pour les catégories free gatées =====
       // On évalue le gate UNIQUEMENT sur les catégories free gatées présentes
@@ -407,9 +410,11 @@ class CouponController {
    */
   async getTicketsHistory(req, res) {
     try {
+      const isVip = couponTierQuery(req.query.isVip);
+      if (isVip === null) return res.status(400).json({ success: false, message: 'isVip must be true or false' });
+      if (isVip === 'true' && !req.user?._id) return res.status(401).json({ success: false, message: 'Authentication required' });
       const { 
         daysBack = 10, // Nombre de dates réelles à retourner
-        isVip = null,
         category = null,
         lang = 'fr'
       } = req.query;

@@ -46,9 +46,9 @@ test('device registration keeps its existing successful response contract', asyn
 
 const cases = [
   { handler: 'linkDevice', service: 'linkDeviceToUser', req: { body: { deviceId: device.deviceId }, user: { id: 'QA_USER_ONLY' } }, args: [device.deviceId, 'QA_USER_ONLY'] },
-  { handler: 'unlinkDevice', service: 'unlinkDeviceFromUser', req: { body: { deviceId: device.deviceId } }, args: [device.deviceId] },
-  { handler: 'updateDevice', service: 'updateDevice', req: { params: { deviceId: device.deviceId }, body: { language: 'fr', notificationsEnabled: false } }, args: [device.deviceId, { language: 'fr', notificationsEnabled: false }] },
-  { handler: 'deactivateDevice', service: 'deactivateDevice', req: { params: { deviceId: device.deviceId } }, args: [device.deviceId] }
+  { handler: 'unlinkDevice', service: 'unlinkDeviceFromUser', req: { body: { deviceId: device.deviceId }, user: { id: 'QA_USER_ONLY' } }, args: [device.deviceId, 'QA_USER_ONLY'] },
+  { handler: 'updateDevice', service: 'updateDevice', req: { params: { deviceId: device.deviceId }, user: { id: 'QA_USER_ONLY' }, body: { language: 'fr', notificationsEnabled: false } }, args: [device.deviceId, { language: 'fr', notificationsEnabled: false }, 'QA_USER_ONLY'] },
+  { handler: 'deactivateDevice', service: 'deactivateDevice', req: { params: { deviceId: device.deviceId }, user: { id: 'QA_USER_ONLY' } }, args: [device.deviceId, 'QA_USER_ONLY'] }
 ];
 
 for (const scenario of cases) {

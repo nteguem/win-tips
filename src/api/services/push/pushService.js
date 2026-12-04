@@ -114,7 +114,9 @@ function audienceFilter({ appId, audience = 'all', userTypes, playerIds, deviceI
   // contient que ses propres devices et la collection n'a pas ce champ.
   // Le porter ici ne remonterait jamais personne.
   const f = { isActive: true, pushProvider: { $ne: 'unreachable' } };
-  if (respectNotificationPreferences) f.notificationsEnabled = { $ne: false };
+  // A stored refusal applies to every send, including explicit payment/device
+  // targets. Older clients lacking a stored preference remain eligible.
+  f.notificationsEnabled = { $ne: false };
   if (respectEditorialSchemaVersion) f.editorialSchemaVersion = 1;
 
   // Ciblage EXPLICITE : l'appelant nomme ses destinataires (confirmation de
@@ -259,7 +261,7 @@ async function send(appId, notification, options = {}) {
   const stats = { fcm: 0, onesignal: 0, skipped: 0, unreachable: 0, failed: 0, dryRun: effectiveDryRun };
   const cursor = Device.find(audienceFilter({ appId, ...targeting, respectNotificationPreferences: options.respectNotificationPreferences === true,
     respectEditorialSchemaVersion: options.respectEditorialSchemaVersion === true }))
-    .select('deviceId playerId fcmToken fcmTokenSource fcmTokenUpdatedAt pushProvider language deviceLanguage')
+    .select('deviceId playerId fcmToken fcmTokenSource fcmTokenUpdatedAt pushProvider language deviceLanguage platform nativeNotificationActionsVersion notificationsEnabled')
     .lean()
     .cursor();
 
@@ -267,6 +269,8 @@ async function send(appId, notification, options = {}) {
   // avant d'envoyer. La réclamation reste le verrou anti-doublon, mais elle
   // coûte un aller-retour par LOT au lieu d'un par device.
   let buf = [];
+  let nativeNotification;
+  const nativeActions = require('./nativeNotificationActions');
   // Historical aliases can share one physical push endpoint. Deduplicate for
   // the entire cursor, not only inside a batch, before reserving deliveries.
   const seenTokens = new Set();
@@ -296,7 +300,12 @@ async function send(appId, notification, options = {}) {
     const msgIdParDevice = new Map(cibles.map((c) => [c.deviceId, c.msgId]));
 
     if (bufFcm.length) {
-      const res = await FcmAdapter.send(appDoc, { ...notification, id: notificationId }, bufFcm, { dryRun: effectiveDryRun });
+      let rendered = notification;
+      if (bufFcm.some(nativeActions.supported)) {
+        nativeNotification ||= nativeActions.enrichPublicPreview(notification, { appId, load: require('./publicNotificationPreview') });
+        rendered = await nativeNotification;
+      }
+      const res = await FcmAdapter.send(appDoc, { ...rendered, id: notificationId }, bufFcm, { dryRun: effectiveDryRun });
       res.forEach((r) => { r.msgId = msgIdParDevice.get(r.deviceId); });
       if (!effectiveDryRun) await applyResults(appId, res);
       stats.fcm += res.filter((r) => r.ok).length;
@@ -314,6 +323,7 @@ async function send(appId, notification, options = {}) {
   };
 
   for await (const device of cursor) {
+    if (device.notificationsEnabled === false) { stats.skipped++; continue; }
     const { provider } = providerRouter.resolve(device, resolvedPolicy);
     if (!provider) { stats.unreachable++; continue; }
     if ((device.fcmToken && seenTokens.has(device.fcmToken)) ||

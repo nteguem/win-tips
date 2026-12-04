@@ -111,7 +111,7 @@ test('public ACK route keeps tolerant 204 for invalid/missing bodies with zero d
   let authCalls = 0;
   const router = load('api/routes/common/deviceRoutes.js', {
     express, '../../controllers/common/deviceController': controller,
-    '../../middlewares/user/userAuth': { protect(req, res, next) { authCalls++; next(new Error('ACK must stay public')); } }
+    '../../middlewares/user/userAuth': { optional(req, res, next) { next(); }, protect(req, res, next) { authCalls++; next(new Error('ACK must stay public')); } }
   });
   const app = express(); app.use(express.json()); app.use('/api/devices', router);
   for (const body of [undefined, {}, [], { msgId: { $ne: null }, deviceId: 'QA_OWNER_DEVICE' },

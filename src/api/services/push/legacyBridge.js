@@ -9,6 +9,7 @@
 // renvoyée imite donc celle de OneSignal.
 
 const crypto = require('crypto');
+const { publicImages } = require('./nativeNotificationActions');
 
 // data.type (format historique) -> canal métier Android.
 // Les canaux doivent exister côté app ; un canal inconnu ici retombe sur 'tips'.
@@ -79,6 +80,7 @@ function toPushNotification(legacy = {}, notificationId = null) {
     icon: opts.small_icon,
     // Tout le reste du payload métier passe tel quel : l'app le lit déjà
     // via NotificationAction.fromJson(additionalData).
+    publicImage: publicImages(legacy.publicImage || opts.big_picture || opts.image),
     extra: data,
   };
 }

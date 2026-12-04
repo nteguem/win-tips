@@ -4,6 +4,8 @@
 
 const { createHash } = require('node:crypto');
 const { notificationText } = require('./localizedText');
+const { preferredLanguage } = require('../common/devicePreferences');
+const { nativeMessage, buttonLabel } = require('./nativeNotificationActions');
 
 // Canaux Android par type métier. Ils doivent exister CÔTÉ APP (créés en Kotlin au
 // démarrage) ; un canal déclaré ici mais absent de l'app fait retomber Android sur
@@ -64,7 +66,8 @@ function androidNotificationTag(notificationId) {
 }
 
 /**
- * Payload HYBRIDE (notification + data) et NON data-only.
+ * Legacy/iOS clients keep HYBRID (notification + data). Known Android native
+ * capabilities 1/2 use their installed native service without starting Dart.
  *
  * Raison propre à ce parc : 82 % (Cameroun) à 87 % (Côte d'Ivoire) des appareils
  * tournent sur un OEM tueur d'apps. Un payload data-only impose de démarrer un
@@ -82,8 +85,16 @@ function buildFcmMessage(notification, target) {
   const type = notification.businessChannel || 'tips';
   const tag = androidNotificationTag(notification.id);
   const text = notificationText(notification, target);
+  const extra = { ...notification.extra };
+  // Flutter's older button_text getter expects a string, including on hybrid
+  // clients. Localized objects must never arrive as a serialized JSON label.
+  if (Object.hasOwn(extra, 'button_text')) {
+    const label = buttonLabel(extra.button_text, preferredLanguage(target));
+    if (label) extra.button_text = label;
+    else delete extra.button_text;
+  }
 
-  return {
+  const message = {
     token: target.fcmToken,
 
     notification: {
@@ -96,7 +107,7 @@ function buildFcmMessage(notification, target) {
       vip: notification.requiresVip ? 'true' : 'false',
       type,
       ack: '1',
-      ...notification.extra,
+      ...extra,
       // Business data must never override the durable delivery/event identity.
       msgId: target.msgId,
       notificationId: String(notification.id),
@@ -145,6 +156,8 @@ function buildFcmMessage(notification, target) {
       },
     },
   };
+  return nativeMessage(message, notification, target, text, { language: preferredLanguage(target),
+    channel: CHANNEL_BY_TYPE[type] || CHANNEL_BY_TYPE.tips, color: normalizeColor(notification.color), tag });
 }
 
 module.exports = { buildFcmMessage, stringifyData, normalizeColor, CHANNEL_BY_TYPE, TTL_MS };

@@ -56,6 +56,10 @@ exports.optional = catchAsync(async (req, res, next) => {
 
   try {
     const decoded = authService.verifyToken(token, 'user');
+    if (decoded.type !== 'user') return next();
+    // Older tokens have no app claim. When present it must name this fixed
+    // mono-tenant deployment; request headers/body cannot choose a database.
+    if (decoded.appId !== undefined && decoded.appId !== require('../../services/push/appContext').appId()) return next();
     const user = await User.findById(decoded.id);
     if (user && user.isActive) {
       req.user = user;

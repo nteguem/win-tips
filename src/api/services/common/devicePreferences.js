@@ -10,6 +10,12 @@ function locale(value) {
 
 function preferences(data) {
   const out = {};
+  try {
+    const version = require('../push/nativeNotificationActions').capability(data.nativeNotificationActionsVersion);
+    if (version !== undefined) out.nativeNotificationActionsVersion = version;
+  } catch (_) {
+    throw new AppError('Capacite de notification native invalide', 400, ErrorCodes.VALIDATION_ERROR);
+  }
   const language = locale(data.appLanguage ?? data.language);
   const deviceLanguage = locale(data.deviceLanguage);
   if (language) out.language = language;
