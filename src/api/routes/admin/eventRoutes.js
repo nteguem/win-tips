@@ -5,8 +5,13 @@
 
 const express = require('express');
 const eventController = require('../../controllers/admin/eventController');
+const adminAuth = require('../../middlewares/admin/adminAuth');
 
 const router = express.Router();
+
+// Back-office only: building, correcting and reloading bet markets must never
+// be open to anonymous callers. The back-office always sends its admin token.
+router.use(adminAuth.protect);
 
 // ===== ROUTES PRINCIPALES =====
 

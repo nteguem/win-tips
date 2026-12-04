@@ -3,8 +3,13 @@
  */
 const express = require('express');
 const sportsController = require('../../controllers/admin/sportsController');
+const adminAuth = require('../../middlewares/admin/adminAuth');
 
 const router = express.Router();
+
+// Back-office only: these calls spend the paid sports-data quota and write the
+// match cache. The back-office always sends its admin token.
+router.use(adminAuth.protect);
 
 // Liste des sports disponibles
 router.get('/', sportsController.getAllSports);

@@ -251,24 +251,29 @@ test('nested Mongo operators cannot bypass editorial-source validation', async (
     assert.equal(res.code, 400); assert.equal(calls.length, 0);
   }
 });
-test('new source writes and edits to editorial categories require admin, without altering legacy permissions', async () => {
-  const handlers = {}, module = { exports: {} };
-  let protectedCalls = 0, nextCalls = 0, currentSource = null;
-  const router = { route(route) { return { get() { return this; }, post(...args) { handlers[`POST${route}`] = args[0]; return this; }, put(...args) { handlers[`PUT${route}`] = args[0]; return this; }, delete(...args) { handlers[`DELETE${route}`] = args[0]; return this; } }; } };
+test('every category write requires an admin session while reads stay public for the app', () => {
+  const routes = {}, module = { exports: {} };
+  const protect = () => {};
+  const controller = { getCategories() {}, getCategoryById() {}, createCategory() {}, updateCategory() {}, deleteCategory() {} };
+  const route = at => {
+    const entry = {};
+    for (const method of ['get', 'post', 'put', 'delete']) entry[method] = (...args) => { routes[method.toUpperCase() + at] = args; return entry; };
+    return entry;
+  };
+  // A router-wide guard would also lock the public reads the mobile app uses.
+  const router = { route, use() { throw new Error('category reads must stay public'); } };
   const mocks = {
     express: { Router: () => router },
-    '../../controllers/common/categoryController': {},
-    '../../middlewares/admin/adminAuth': { protect: (req, res, next) => { protectedCalls++; next(); } },
-    '../../services/common/editorialSources': require('../src/api/services/common/editorialSources'),
-    '../../models/common/Category': { findById: () => ({ select() { return this; }, lean: async () => ({ editorialSource: currentSource }) }) },
+    '../../controllers/common/categoryController': controller,
+    '../../middlewares/admin/adminAuth': { protect },
   };
   const file = path.join(__dirname, '../src/api/routes/admin/categoryRoutes.js');
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { module, require: key => { if (!(key in mocks)) throw new Error(key); return mocks[key]; } });
-  const run = req => new Promise((resolve, reject) => handlers['PUT/:id'](req, {}, error => { if (error) reject(error); else { nextCalls++; resolve(); } }));
-  await run({ params: { id: 'legacy' }, body: { name: 'Legacy' } }); assert.equal(protectedCalls, 0);
-  await run({ params: { id: 'legacy' }, body: { editorialSource: source } }); assert.equal(protectedCalls, 1);
-  await run({ params: { id: 'legacy' }, body: { $rename: { name: 'editorialSource' } } }); assert.equal(protectedCalls, 2);
-  currentSource = source; await run({ params: { id: 'selected' }, body: { name: 'New name' } }); assert.equal(protectedCalls, 3); assert.equal(nextCalls, 4);
+  assert.deepEqual(routes['GET/'], [controller.getCategories]);
+  assert.deepEqual(routes['GET/:id'], [controller.getCategoryById]);
+  assert.deepEqual(routes['POST/'], [protect, controller.createCategory]);
+  assert.deepEqual(routes['PUT/:id'], [protect, controller.updateCategory]);
+  assert.deepEqual(routes['DELETE/:id'], [protect, controller.deleteCategory]);
 });
 
 test('the real DAL refuses writes until the exact unique identity index is explicitly provisioned', async () => {
