@@ -90,11 +90,13 @@ function Invoke-Program([string]$File, [string[]]$Arguments, [string]$InputText,
     return @{ Code = $Process.ExitCode; Output = $Output.Result; Errors = $Errors.Result }
 }
 
-function Invoke-MailboxText([string]$Verb, [string]$Body) {
-    $Arguments = @('-i', $Config.key, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'IdentitiesOnly=yes',
+# Connexion compressée et surveillée : le menu (~60 Ko) passe aussi sur une connexion lente.
+function Invoke-MailboxText([string]$Verb, [string]$Body, [int]$TimeoutSeconds = 90) {
+    $Arguments = @('-C', '-i', $Config.key, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', '-o', 'IdentitiesOnly=yes',
+                   '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
                    '-o', 'StrictHostKeyChecking=yes', '-o', ('UserKnownHostsFile=' + $Config.knownHosts), $Config.mailbox,
                    ($Verb + ' ' + $Edition))
-    return Invoke-Program $Config.ssh $Arguments $Body 90 $null
+    return Invoke-Program $Config.ssh $Arguments $Body $TimeoutSeconds $null
 }
 
 function Invoke-Mailbox([string]$Verb, [string]$Body) {
@@ -132,7 +134,14 @@ function Save-Feedback($Status) {
 # Le menu du jour, tel que le serveur l'a écrit (texte JSON), ou $null s'il n'est pas prêt.
 function Get-Menu {
     if ($MenuFile) { $Text = [System.IO.File]::ReadAllText($MenuFile, $Utf8) }
-    else { $Text = [string](Invoke-MailboxText 'menu' '').Output }
+    else {
+        $Result = Invoke-MailboxText 'menu' '' 240
+        $Text = [string]$Result.Output
+        if (-not $Text.Trim()) {
+            Write-Log ('menu du jour : pas de réponse du serveur (code ' + $Result.Code + ', ' + ([string]$Result.Errors).Trim() + ') : nouvel essai plus tard')
+            return $null
+        }
+    }
     try { $Menu = $Text | ConvertFrom-Json } catch { Write-Log 'menu du jour illisible'; return $null }
     $Count = 0
     if ($null -ne $Menu -and $Menu.PSObject.Properties.Name -contains 'matches') { $Count = @($Menu.matches).Count }
@@ -142,6 +151,39 @@ function Get-Menu {
     }
     Write-Log ('menu du jour : ' + $Count + ' matchs')
     return $Text.Trim()
+}
+
+# Notification au plus une fois par jour et par sujet.
+function Show-ToastOnce([string]$Kind, [string]$Text) {
+    $Marker = Join-Path $Here ('state\' + $Edition + '.toast-' + $Kind)
+    if (Test-Path $Marker) { return }
+    [System.IO.File]::WriteAllText($Marker, [DateTime]::UtcNow.ToString('o'), $Utf8)
+    Show-Toast 'WinTips IA' $Text
+}
+
+# Claude s'est arrêté sans rien faire (connexion, limite d'usage, panne de l'API) : l'essai est rendu.
+function Test-ClaudeIdle($Run) {
+    try { $Answer = $Run.Output | ConvertFrom-Json } catch { return $null }
+    if ($null -eq $Answer -or (Get-Field $Answer 'is_error') -ne $true) { return $null }
+    $Tokens = Get-Field (Get-Field $Answer 'usage') 'output_tokens'
+    $HttpStatus = Get-Field $Answer 'api_error_status'
+    if ($Tokens -or ($null -eq $HttpStatus -and (Get-Field $Answer 'terminal_reason') -ne 'api_error')) { return $null }
+    return @{ Status = $HttpStatus; Text = [string](Get-Field $Answer 'result') }
+}
+
+function Resolve-ClaudeFailure($Run) {
+    $Idle = Test-ClaudeIdle $Run
+    if ($null -eq $Idle) {
+        Write-Log ('Claude a échoué (code ' + $Run.Code + ') : ' + (([string]$Run.Errors + ' ' + [string]$Run.Output).Trim() -replace '\s+', ' '))
+        return
+    }
+    Write-Log ('Claude n''a pas pu travailler (HTTP ' + $Idle.Status + ') : ' + $Idle.Text + ' ; essai non compté')
+    if (-not $DryRun) { [System.IO.File]::WriteAllText($AttemptsPath, [string]$Attempts, $Utf8) }
+    if ($Idle.Status -eq 401 -or $Idle.Text -match 'log ?in') {
+        Show-ToastOnce 'login' 'Claude Code n''est pas connecté sur ce PC : ouvrez Claude Code et reconnectez-vous (/login). Nouvel essai dans 20 minutes.'
+    } elseif ($Idle.Status -eq 429 -or $Idle.Text -match 'limit') {
+        Show-ToastOnce 'limit' 'Limite d''usage Claude atteinte : nouvel essai dans 20 minutes, sinon RDJ + SportyTrader à 13:00.'
+    }
 }
 
 try {
@@ -190,10 +232,7 @@ try {
                    '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence',
                    '--permission-mode', 'dontAsk', '--permission-prompts', 'none')
     $Run = Invoke-Program $Config.claude $Arguments $Prompt ([int]$Config.timeoutMinutes * 60) (Join-Path $Here 'empty')
-    if ($Run.Code -ne 0) {
-        Write-Log ('Claude a échoué (code ' + $Run.Code + ') : ' + ($Run.Errors + ' ' + $Run.Output).Trim())
-        exit 0
-    }
+    if ($Run.Code -ne 0 -or $null -ne (Test-ClaudeIdle $Run)) { Resolve-ClaudeFailure $Run; exit 0 }
     $Answer = $Run.Output | ConvertFrom-Json
     if ($Answer.is_error -or -not ($Answer.PSObject.Properties.Name -contains 'structured_output') -or $null -eq $Answer.structured_output) {
         Write-Log ('réponse de Claude inutilisable : ' + $Answer.subtype + ' ' + [string]$Answer.result)
