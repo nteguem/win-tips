@@ -96,7 +96,13 @@ _WOMEN_CATALOGUE = {
 }
 _WOMEN_SUFFIX = re.compile(r'\s+(?:f|feminin(?:e)?s?|women(?: s)?|dames)$')
 _FIXTURE_SEPARATOR = re.compile(r'[-\u2010-\u2015]|(?<!\w)(?:vs?\.?|contre)(?!\w)', re.I)
-_CLUB_DECORATORS = frozenset({'fc', 'cf', 'fk', 'afc', 'sc', 'ac', 'vfb', 'club'})
+_CLUB_DECORATORS = frozenset({'fc', 'cf', 'fk', 'afc', 'sc', 'ac', 'vfb', 'club',
+                              # Legal-form words authors drop or add (observed 2026-12-07:
+                              # "Cagliari" / "Cagliari Calcio", "Rodez AF" / "Rodez Aveyron").
+                              'calcio', 'af', 'as', 'aj', 'rc', 'us', 'ogc', 'ssc', 'ss', 'cd', 'ud', 'sd', 'sv'})
+# Whole leading phrases of a French club's legal name ("Stade de Reims" /
+# "Reims"). Omitted only as a complete phrase, never word by word.
+_CLUB_PREFIXES = (('stade', 'de'), ('olympique', 'de'), ('racing', 'club', 'de'))
 
 
 def _sport(value):
@@ -184,6 +190,10 @@ def _fixture_name_variants(aliases, sport):
     variants = set(aliases)
     for alias in aliases:
         words = alias.split()
+        for prefix in _CLUB_PREFIXES:
+            if len(words) > len(prefix) and tuple(words[:len(prefix)]) == prefix:
+                words = words[len(prefix):]
+                break
         while len(words) > 1 and words[0] in _CLUB_DECORATORS:
             words.pop(0)
         while len(words) > 1 and words[-1] in _CLUB_DECORATORS:
@@ -201,7 +211,9 @@ _CITY_SUFFIXES = tuple(tuple(_key(city).split()) for city in (
     'Rotterdam', 'Istanbul', 'Donetsk', 'Kiev', 'Moscou', 'Glasgow', 'Dortmund', 'Francfort', 'Leverkusen',
     'Brême', 'Berlin', 'Belgrade', 'Zagreb', 'Prague', 'Budapest', 'Athènes', 'Salonique', 'Bruxelles',
     'Liège', 'Berne', 'Bâle', 'Vienne', 'Tel-Aviv', 'Kaunas', 'Vitoria', 'Bologne', 'Villeurbanne',
-    'Saint-Pétersbourg', 'Naples', 'Florence', 'Gênes', 'Séville', 'Londres'))
+    'Saint-Pétersbourg', 'Naples', 'Florence', 'Gênes', 'Séville', 'Londres',
+    # Region carried by a club's legal name ("Rodez" / "Rodez Aveyron").
+    'Aveyron'))
 _GENERIC_BASES = frozenset({'real', 'inter', 'sporting', 'athletic', 'atletico', 'racing', 'olympique', 'union',
                             'dynamo', 'dinamo', 'red star', 'etoile rouge', 'stade', 'as', 'ac', 'fc', 'sc', 'club'})
 

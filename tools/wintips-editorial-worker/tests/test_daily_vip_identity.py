@@ -251,6 +251,43 @@ class DailyVipIdentityTests(unittest.TestCase):
         self.assertTrue(same_fixture(teams('Juventus Turin', 'Sassuolo'), teams('Juventus', 'US Sassuolo'), 'football'))
         self.assertFalse(same_fixture(teams('Sassuolo', 'Juventus'), teams('Juventus', 'Sassuolo'), 'football'))
 
+    def test_observed_2026_12_07_legal_names_resolve_inside_the_proven_fixture(self):
+        # SportyTrader conclusions that were dropped as identity conflicts.
+        fiorentina = teams('Fiorentina', 'Cagliari Calcio')
+        rodez = teams('Rodez Aveyron', 'Reims')
+        self.assertEqual(resolve_participant('Cagliari', fiorentina, 'football'), 'away')
+        self.assertTrue(recommendation_fixture_matches('Fiorentina - Cagliari', fiorentina, 'football'))
+        self.assertTrue(recommendation_fixture_matches('Fiorentina-Cagliari Calcio', fiorentina, 'football'))
+        self.assertEqual(resolve_participant('Rodez AF', rodez, 'football'), 'home')
+        self.assertEqual(resolve_participant('Stade de Reims', rodez, 'football'), 'away')
+        self.assertTrue(recommendation_fixture_matches('Rodez AF - Stade de Reims', rodez, 'football'))
+        self.assertTrue(recommendation_fixture_matches('Rodez Aveyron-Reims', rodez, 'football'))
+        for full, short in (('AS Roma', 'Roma'), ('SS Lazio', 'Lazio'), ('RC Strasbourg', 'Strasbourg'),
+                            ('Olympique de Marseille', 'Marseille'), ('Racing Club de Lens', 'Lens'),
+                            ('AJ Auxerre', 'Auxerre'), ('OGC Nice', 'Nice')):
+            with self.subTest(full=full):
+                self.assertEqual(resolve_participant(short, teams(full, 'Other City'), 'football'), 'home')
+                self.assertEqual(resolve_participant(full, teams(short, 'Other City'), 'football'), 'home')
+
+    def test_legal_name_omission_stays_bounded_and_fixture_scoped(self):
+        rodez = teams('Rodez Aveyron', 'Reims')
+        # Never a decorator or prefix alone, a different sport, or a cross-page identity.
+        for raw in ('Calcio', 'AF', 'Stade', 'Stade de', 'Aveyron', 'Rodez Reims'):
+            with self.subTest(raw=raw):
+                self.assertIsNone(resolve_participant(raw, rodez, 'football'))
+        self.assertIsNone(resolve_participant('Rodez AF', rodez, 'basketball'))
+        self.assertFalse(same_participants(teams('Cagliari', 'Fiorentina'), teams('Cagliari Calcio', 'Fiorentina'), 'football'))
+        self.assertFalse(same_participants(teams('Stade de Reims', 'Rodez'), teams('Reims', 'Rodez Aveyron'), 'football'))
+        # Class qualifiers still never disappear; the prefix is a whole phrase only.
+        self.assertIsNone(resolve_participant('Stade de Reims', teams('Reims B', 'Other'), 'football'))
+        self.assertIsNone(resolve_participant('Rodez AF', teams('Rodez Aveyron U19', 'Other'), 'football'))
+        self.assertIsNone(resolve_participant('Cagliari', teams('Cagliari Calcio F', 'Cagliari Calcio'), 'football'))
+        self.assertIsNone(resolve_participant('Stade Reims', teams('Reims', 'Other'), 'football'))
+        self.assertIsNone(resolve_participant('de Reims', teams('Reims', 'Other'), 'football'))
+        # A name shared by both participants resolves to neither.
+        self.assertIsNone(resolve_participant('Roma', teams('AS Roma', 'Roma FC'), 'football'))
+        self.assertFalse(recommendation_fixture_matches('Stade de Reims - Rodez AF', rodez, 'football'))
+
     def test_two_item_sequences_are_supported_without_reordering(self):
         self.assertTrue(same_participants(['Besiktas JK', 'PSG'], ['Besiktas', 'Paris SG'], 'football'))
         self.assertFalse(same_participants(['PSG', 'Besiktas JK'], ['Besiktas', 'Paris SG'], 'football'))

@@ -26,6 +26,15 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(parse('but pour les deux équipes', self.teams, 'football')['betType'], 'btts')
         self.assertEqual(parse('Santos ou nul', self.teams, 'football')['side'], '1N')
 
+    def test_observed_2026_12_07_picks_use_the_hero_names(self):
+        rodez = {'home': {'name': 'Rodez Aveyron'}, 'away': {'name': 'Reims'}}
+        pick = parse('le Rodez AF ne perd pas', rodez, 'football')
+        self.assertEqual((pick['betType'], pick['side'], pick['label']['fr']), ('double_chance', '1N', 'Rodez Aveyron ou match nul'))
+        fiorentina = {'home': {'name': 'Fiorentina'}, 'away': {'name': 'Cagliari Calcio'}}
+        pick = parse('victoire de la Fiorentina', fiorentina, 'football')
+        self.assertEqual((pick['betType'], pick['side']), ('match_winner', '1'))
+        self.assertEqual(parse('victoire de Cagliari', fiorentina, 'football')['side'], '2')
+
     def test_composite_is_preserved_not_simplified(self):
         pick = parse('Santos ou nul et moins de 3.5 buts', self.teams, 'football')
         self.assertEqual(pick['betType'], 'combined_market')
