@@ -414,6 +414,31 @@ class TicketFilteringTests(unittest.TestCase):
         goals=s.collect_combine('2026-10-23',fetch,source='rdj_football_goals',exclude_ticket_fingerprints={s.ticket_fingerprint(duo['items'][0])},**kwargs)
         self.assertEqual([item['sourceId'] for item in goals['items']],['99999'])
 
+    def test_december_pmu_goal_wording_binds_each_leg_to_its_own_match(self):
+        # Wording of the 4 December 2026 PMU combi (« Le Bayern marque plus de
+        # 2,5 buts + Moins de 2,5 buts entre Grenoble et Guingamp »), applied to
+        # the captured 23 October article for classification only.
+        p, fetch, clock = self.real_pmu()
+        wording = 'Le Stuttgart marque plus de 1,5 buts + Moins de 3,5 buts entre Brest et Nice'
+        other = rdj.FetchedPage(p.url, p.html.replace('Victoire Stuttgart + Brest - Nice : Les 2 marquent', wording))
+        for source in ['rdj_football_duo', 'rdj_football_goals']:
+            item = s.parse_combine(other, '2026-10-23', fetch, clock, source=source)
+            self.assertEqual([leg['selection']['betType'] for leg in item['legs']], ['team_goals', 'over_under_goals'])
+            self.assertEqual([leg['selection']['label']['fr'] for leg in item['legs']],
+                             ['Plus de 1,5 buts pour VfB Stuttgart', 'Moins de 3,5 buts'])
+            self.assertEqual(item['selection']['totalOdds'], 2.0)
+        self.assertEqual(len(s.ticket_fingerprint(item)), 64)
+
+    def test_december_pmu_goal_wording_never_binds_another_match_or_a_vague_name(self):
+        p, fetch, clock = self.real_pmu()
+        for wording in ['Le Stuttgart marque plus de 1,5 buts + Moins de 3,5 buts entre Brest et Lens',
+                        'Le Brest marque plus de 1,5 buts + Moins de 3,5 buts entre Brest et Nice',
+                        'Le VfB marque plus de 1,5 buts + Moins de 3,5 buts entre Brest et Nice',
+                        'Moins de 3,5 buts entre Brest et Nice + Le Stuttgart marque plus de 1,5 buts']:
+            bad = rdj.FetchedPage(p.url, p.html.replace('Victoire Stuttgart + Brest - Nice : Les 2 marquent', wording))
+            with self.subTest(wording=wording), self.assertRaises(ValueError):
+                s.parse_combine(bad, '2026-10-23', fetch, clock, source='rdj_football_goals')
+
     def test_duo_total_outside_range_refused_without_repricing(self):
         p, fetch = self.context()
         bad = rdj.FetchedPage(p.url,p.html.replace('2,17','4,17'))

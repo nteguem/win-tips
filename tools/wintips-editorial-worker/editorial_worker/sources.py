@@ -1114,13 +1114,21 @@ def parse_combine(page, edition, fetcher, resolver, *, source="rdj_football_comb
             market_pairs.append([team_key(sides[1]), team_key(sides[2])])
         checked(market_pairs == [[team_key(g["home"]), team_key(g["away"])] for g in groups], "combi_market_participants_conflict")
         labels = ["Les deux équipes marquent"] * len(groups)
+        team_labels = [None] * len(groups)
     else:
         parts = [part.strip() for part in market.split("+")]
         checked(len(parts) == len(groups), "combi_market_leg_count_conflict")
-        labels = []
+        labels, team_labels = [], []
         for part, group in zip(parts, groups):
             contextual = re.fullmatch(r"(.+?)\s+[—–-]\s+(.+?)\s*:\s*(.+)", part)
-            if contextual:
+            natural = None if contextual else _natural_goal_label(part, group)
+            team_labels.append(natural[1] if natural else None)
+            if natural:
+                # PMU wording seen from December 2026: the leg names its own
+                # match or team, bound to the analysis group at the same rank.
+                label = natural[0]
+                contextual = True
+            elif contextual:
                 checked([team_key(contextual[1]), team_key(contextual[2])] == [team_key(group["home"]), team_key(group["away"])], "combi_market_participants_conflict")
                 label = contextual[3]
                 if re.fullmatch(r"Les (?:2|deux) marquent", label, re.I):
@@ -1140,7 +1148,7 @@ def parse_combine(page, edition, fetcher, resolver, *, source="rdj_football_comb
         catalogue = page_root(fetcher.html(SOURCES["rdj_football_analysis"]))
         links = _fixture_links(catalogue)
     legs = []
-    for group, label in zip(groups, labels):
+    for group, label, team_label in zip(groups, labels, team_labels):
         pair = [team_key(group[s]) for s in ("home", "away")]
         checked(all(pair), "combi_participant_unknown")
         matched = []
@@ -1170,6 +1178,10 @@ def parse_combine(page, edition, fetcher, resolver, *, source="rdj_football_comb
             matched.append((p, detail, iso(verified)))
         checked(len(matched) == 1, "combi_match_identity_unresolved")
         p, detail, kickoff = matched[0]
+        if team_label:
+            # « … pour <équipe> » names the verified team, never the shorthand.
+            text, side = team_label
+            label = text + detail[side]
         # Shorthand 'Stuttgart' is retained in the FR label; names in the match
         # identity remain the source detail's full, verified team names.
         leg = match_item(detail, p, source, edition, resolver=resolver, pick=label, odds=None, kickoff=kickoff)
@@ -1191,6 +1203,33 @@ def parse_combine(page, edition, fetcher, resolver, *, source="rdj_football_comb
             "selection": {"label": {"fr": market}, "odds": None, "totalOdds": total, "betType": "combine" if source == "rdj_football_combine" else "accumulator"},
             "curation": {"kind": "publisher_ticket", "publisher": "RDJ", "bookmaker": bookmaker, "sourceUrl": page.url},
             "legs": legs, "status": "upcoming"}
+
+
+def _natural_goal_label(part, group):
+    """(label, team_label) for the two goal phrasings of the 4 December 2026
+    PMU combi, or None. The named match or team must be the analysis group at
+    the same rank; anything else stays refused. team_label = (text, side): the
+    leg label becomes text + the verified team name once the match is resolved.
+
+    « Moins de 2,5 buts entre Grenoble et Guingamp » -> « Moins de 2,5 buts »
+    « Le Bayern marque plus de 2,5 buts » -> « Plus de 2,5 buts pour Bayern Munich »
+    """
+    pair = re.fullmatch(r"(Plus|Moins) de (\d+(?:[.,]\d+)?) buts? (?:entre|dans le match) (.+?) et (.+)", part, re.I)
+    if pair:
+        named = sorted([team_key(pair[3]), team_key(pair[4])])
+        checked(all(named) and named == sorted(team_key(group[s]) for s in ("home", "away")), "combi_market_participants_conflict")
+        return f"{pair[1].capitalize()} de {pair[2]} buts", None
+    team = re.fullmatch(r"(?:(?:le|la|les)\s+|l['’]\s*)?(.+?) marque (plus|moins) de (\d+(?:[.,]\d+)?) buts?", part, re.I)
+    if team:
+        who = team_key(team[1])
+        # The publisher's short name ('Bayern') is accepted only as the exact
+        # key or the start of exactly one of the two names of this match.
+        sides = [s for s in ("home", "away") if who and (team_key(group[s]) == who
+                 or (len(who) >= 4 and team_key(group[s]).startswith(who)))]
+        checked(len(sides) == 1, "combi_market_participants_conflict")
+        text = f"{team[2].capitalize()} de {team[3]} buts pour "
+        return text + group[sides[0]], (text, sides[0])
+    return None
 
 
 def team_key(value):
