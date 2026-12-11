@@ -238,3 +238,24 @@ test('access polling uses the same subscriber bypass as editorial content and ca
   assert.equal(res.body.data.locked, false); assert.equal(res.body.data.state, null);
   await assert.rejects(controller.unlockCategory(req, res), { statusCode: 400 }); assert.equal(starts, 0);
 });
+
+test('automatic push does not disclose gated article picks through its title, generated copy or artwork', async () => {
+  const { message } = require('../src/api/services/common/editorialNotifications');
+  const row = item('article'), category = { _id: a, isVip: false, editorialSource: 'rdj_petit_journal', accessGate: gate };
+  const group = { source: 'rdj_petit_journal', editionDate: date, category, items: [row],
+    editorialCopy: { body: { fr: 'SECRET_PICK', en: 'SECRET_PICK_EN' }, notificationBody: { fr: 'SECRET_PICK', en: 'SECRET_PICK_EN' } } };
+  for (const lang of ['fr', 'en']) privateDataAbsent(message('wintips', group, lang));
+  const chain = value => ({ select() { return this; }, sort() { return this; }, limit() { return this; },
+    maxTimeMS() { return this; }, lean: async () => value });
+  const loadPreview = load('src/api/services/push/publicNotificationPreview.js', {
+    '../../models/common/Category': { findOne: () => chain(category) },
+    '../../models/common/EditorialItem': { find: () => chain([{ payload: {
+      kind: 'article', teams: item().payload.teams, artworkUrl: 'https://images.invalid/SECRET_PICK.png',
+    } }]) },
+  });
+  const preview = await loadPreview({ action: 'journal', categoryId: a, editionDate: date });
+  assert.equal(preview.images, undefined); privateDataAbsent(preview);
+  assert.equal(preview.preview[0].teams.away.name, 'Away');
+  category.accessGate = null;
+  assert.equal((await loadPreview({ action: 'journal', categoryId: a, editionDate: date })).images, 'https://images.invalid/SECRET_PICK.png');
+});

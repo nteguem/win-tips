@@ -1,4 +1,5 @@
 'use strict';
+const { rewardConfigured } = require('../common/editorialProtectedPreview');
 const validId = value => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
 module.exports = async function loadPublicNotificationPreview(target) {
   // Mono-tenant database. Never query another app or trust ownership from push data.
@@ -14,7 +15,7 @@ module.exports = async function loadPublicNotificationPreview(target) {
   }
   if (!['journal', 'ticket', 'subscribe'].includes(target.action) || !validId(target.categoryId)) return [];
   const category = await require('../../models/common/Category').findOne({ _id: target.categoryId,
-    isActive: true, catalogueArchived: { $ne: true } }).select('_id editorialSource').maxTimeMS(250).lean();
+    isActive: true, catalogueArchived: { $ne: true } }).select('_id editorialSource isVip accessGate').maxTimeMS(250).lean();
   if (!category?.editorialSource) return [];
   const filter = { categoryId: category._id, source: category.editorialSource, isPublished: true,
     ...(target.editionDate ? { editionDate: target.editionDate } : {}),
@@ -24,7 +25,13 @@ module.exports = async function loadPublicNotificationPreview(target) {
   const rows = await require('../../models/common/EditorialItem').find(filter)
     .select('payload.kind payload.teams payload.programme payload.legs.teams payload.legs.startsAtUtc payload.legs.competition payload.competition payload.startsAtUtc payload.artworkUrl')
     .sort({ startsAtUtc: 1, _id: 1 }).limit(2).maxTimeMS(250).lean();
-  const payloads = rows.map(row => row.payload || {});
+  const protectedCoupon = rewardConfigured(category);
+  const payloads = rows.map(row => {
+    const payload = row.payload || {};
+    if (!protectedCoupon) return payload;
+    const { artworkUrl, ...metadata } = payload;
+    return metadata;
+  });
   return { images: payloads.find(row => typeof row.artworkUrl === 'string')?.artworkUrl,
     preview: payloads.flatMap(row => row.kind === 'combine' ? row.legs || [] : row.kind === 'article'
       && Array.isArray(row.programme) && row.programme.length ? row.programme : [row]) };

@@ -3,6 +3,11 @@
 const { sourceByKey } = require('./editorialSources');
 const { sourcePresentation } = require('./editorialProductNames');
 
+function rewardConfigured(category) {
+  return category?.isVip === false && category?.accessGate?.type === 'ad_reward' &&
+    Array.isArray(category.accessGate.options) && category.accessGate.options.length > 0;
+}
+
 function rewardLocked(category, state) {
   return category?.isVip === false && state?.locked === true && state?.gate?.type === 'ad_reward';
 }
@@ -27,4 +32,4 @@ function protectedDescriptionFields(items, lang) {
   return { description, editorialDescription: description, shortDescription: description, longDescription: description };
 }
 
-module.exports = { rewardLocked, publicEventTitle, protectedDescriptionFields };
+module.exports = { rewardConfigured, rewardLocked, publicEventTitle, protectedDescriptionFields };

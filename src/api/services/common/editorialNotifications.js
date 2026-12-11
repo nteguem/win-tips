@@ -26,6 +26,8 @@ function eligibleItem(item, now) {
     (item.kind !== 'combine' || item.legs.every(leg => leg.status === 'upcoming'));
 }
 function message(appId, group, language) {
+  const { rewardConfigured, publicEventTitle } = require('./editorialProtectedPreview');
+  const protectedCoupon = rewardConfigured(group.category);
   const date = new Intl.DateTimeFormat(language === 'en' ? 'en-GB' : 'fr-FR', { day: 'numeric', month: 'long', timeZone: 'Europe/Paris' }).format(new Date(group.editionDate + 'T12:00:00Z'));
   const labels = {
     wintips_daily_vip: { fr: `Ton combiné VIP du ${date} est prêt`, en: `Your ${date} VIP accumulator is ready` },
@@ -42,6 +44,7 @@ function message(appId, group, language) {
   };
   const names = group.items.flatMap(row => {
     const p = row.payload;
+    if (protectedCoupon) return [publicEventTitle(p, language)];
     if (p.kind === 'article') {
       const title = productTitle(p.title, group.source, language);
       return [typeof title === 'string' ? title : title?.[language] || title?.fr || title?.en || ''];
@@ -57,7 +60,7 @@ function message(appId, group, language) {
     : (language === 'en' ? 'Analysis and statistics: ' : 'Analyses et statistiques : ') + names.join(' · ');
   const single = group.items.length === 1;
   return {
-    id: notificationId(appId, group), title: labels[group.source][language], body: group.editorialCopy ? (group.editorialCopy.notificationBody || group.editorialCopy.body)[language] : body.length > 180 ? body.slice(0, 177) + '…' : body,
+    id: notificationId(appId, group), title: labels[group.source][language], body: group.editorialCopy && !protectedCoupon ? (group.editorialCopy.notificationBody || group.editorialCopy.body)[language] : body.length > 180 ? body.slice(0, 177) + '…' : body,
     businessChannel: group.category.isVip ? 'vip' : 'tips', route: '/home', requiresVip: group.category.isVip === true,
     extra: { action: single ? 'view_editorial' : 'view_editorial_feed', ...(single ? { itemId: id(group.items[0]) } : {}),
       categoryId: id(group.category), isVip: group.category.isVip ? 'true' : 'false', editionDate: group.editionDate, language },
