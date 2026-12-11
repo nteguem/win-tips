@@ -7,6 +7,28 @@ const Category = require('../../models/common/Category');
 const { showLegacyTicket } = require('../../services/common/editorialLegacyBridge');
 const { categoryDisplayName } = require('../../services/common/editorialProductNames');
 
+async function freeGateState(category, user) {
+  if (category.isVip || !accessGateService.categoryIsGated(category)) return null;
+  const subscriber = !!(user && (await subscriptionService.getActiveSubscriptions(user._id)).some(sub => sub.package));
+  const state = await accessGateService.getCategoryGateState(user?._id, category, { isSubscriber: subscriber });
+  return { locked: state.locked, unlocked: !state.locked,
+    unlockedUntil: state.state?.expiresAt || null,
+    gate: state.gated ? { type: 'ad_reward', offers: state.offers, state: state.state,
+      requiresAuth: !user, unlockCount: state.unlockCount || 0 } : null };
+}
+
+function protectLegacyCoupon(coupon, category, state, lang) {
+  if (!state) return coupon;
+  Object.assign(coupon, state);
+  if (!state.locked) return coupon;
+  coupon.title = categoryDisplayName(category, lang);
+  coupon.predictions = coupon.predictions.map(prediction => {
+    const { reason, ...preview } = prediction;
+    return { ...preview, locked: true, event: null };
+  });
+  return coupon;
+}
+
 class CouponController {
   
   // Récupérer la liste des coupons (tickets visibles)
@@ -153,7 +175,7 @@ class CouponController {
         const totalOdds = ticket.predictions.reduce((total, pred) => total * pred.odds, 1).toFixed(2);
         const coupon = {
           id: ticket._id,
-          title: ticket.title,
+          title: locked ? categoryDisplayName(ticket.category, lang) : ticket.title,
           date: ticket.date,
           closingAt: ticket.closingAt,
           status: ticket.status,
@@ -308,6 +330,7 @@ class CouponController {
 
       // Vérifier l'accès si c'est une catégorie VIP
       if (ticket.category.isVip) {
+        if (!req.user?._id) return res.status(401).json({ success: false, message: 'Authentication required' });
         const hasAccess = await subscriptionService.hasAccessToCategory(req.user._id, ticket.category._id);
         
         if (!hasAccess) {
@@ -317,6 +340,8 @@ class CouponController {
           });
         }
       }
+
+      const freeGate = await freeGateState(ticket.category, req.user);
 
       // Formater les données du coupon avec sa catégorie
       const couponWithCategory = {
@@ -386,6 +411,7 @@ class CouponController {
           updatedAt: ticket.updatedAt
         }
       };
+      protectLegacyCoupon(couponWithCategory.coupon, ticket.category, freeGate, lang);
 
       return res.status(200).json({
         success: true,
@@ -473,6 +499,14 @@ class CouponController {
         filteredTickets = filteredTickets.filter(ticket => ticket.category.isVip === false);
         
         console.log('🆓 Tickets FREE filtrés:', filteredTickets.length);
+      }
+
+      // History is another content route, not a way around a current gate.
+      // Verified public winners keep their separate /winning/:id route.
+      const gatesByCategory = new Map();
+      for (const ticket of filteredTickets) {
+        const key = String(ticket.category._id);
+        if (!gatesByCategory.has(key)) gatesByCategory.set(key, await freeGateState(ticket.category, req.user));
       }
 
       // ===== ÉTAPE 4 : Extraire les dates UNIQUES où il y a des tickets =====
@@ -587,6 +621,7 @@ class CouponController {
             createdAt: ticket.createdAt,
             updatedAt: ticket.updatedAt
           };
+          protectLegacyCoupon(formattedTicket, ticket.category, gatesByCategory.get(categoryId), lang);
 
           category.tickets.push(formattedTicket);
         });

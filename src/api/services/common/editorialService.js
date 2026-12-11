@@ -5,6 +5,7 @@ const { editionDateFor } = require('./editorialCalendar');
 const { editorialAccess, requireEditorialAccess } = require('./editorialAccess');
 const { editorialDescriptionFields } = require('./editorialDescriptions');
 const { categoryDisplayName, sourcePresentation, productTitle, payloadPresentation } = require('./editorialProductNames');
+const { rewardLocked, publicEventTitle, protectedDescriptionFields } = require('./editorialProtectedPreview');
 
 const pickLang = (value, lang) => typeof value === 'string' ? value : (value && (value[lang] || value.fr || value.en)) || '';
 const id = value => String(value && value._id || value);
@@ -65,19 +66,19 @@ function metadata(payload, lang) {
   return { contentLanguage: lang === 'en' && translated ? 'en' : 'fr', requestedLanguage: lang, originalLanguage: 'fr', translationAvailable: translated };
 }
 
-function summary(row, locked, lang) {
+function summary(row, locked, lang, { protectSelections = false } = {}) {
   const p = row.payload;
   // Explicit allowlist: never serialize payload/analysis/selection/sourceUrl/hash.
   const out = { id: id(row), source: row.source, sourceId: row.sourceId, editionDate: row.editionDate, kind: p.kind,
-    title: productTitle(p.title, row.source, lang), startsAtUtc: p.startsAtUtc, sport: p.sport, status: p.status, locked,
+    title: protectSelections ? publicEventTitle(p, lang) : productTitle(p.title, row.source, lang), startsAtUtc: p.startsAtUtc, sport: p.sport, status: p.status, locked,
     ...metadata(p, lang) };
   if (!locked) out.summary = p.summary;
-  for (const key of ['competition', 'teams', 'artworkUrl', 'sourceTimeLabel']) if (own(p, key)) out[key] = p[key];
+  for (const key of ['competition', 'teams', 'sourceTimeLabel', ...(protectSelections ? [] : ['artworkUrl'])]) if (own(p, key)) out[key] = p[key];
   if (p.race) {
     const { runners, ...race } = p.race;
     out.race = race; // Race card metadata is public; tips/runners odds stay in detail.
   }
-  if (p.legs) out.legs = p.legs.map(leg => ({ kind: leg.kind, title: leg.title, teams: leg.teams,
+  if (p.legs) out.legs = p.legs.map(leg => ({ kind: leg.kind, title: protectSelections ? publicEventTitle(leg, lang) : leg.title, teams: leg.teams,
     competition: leg.competition, startsAtUtc: leg.startsAtUtc, sport: leg.sport, status: leg.status }));
   return out;
 }
@@ -178,15 +179,16 @@ function createEditorialService({ repository, clock = () => new Date(), importEn
       const output = [];
       for (const category of categories) {
         const state = await access(category, user);
+        const protectSelections = rewardLocked(category, state);
         const items = rows.filter(row => id(row.categoryId) === id(category) && categoryAcceptsSource(category, row.source));
         const record = copies.find(copy => copy.source === (items[0]?.source || category.editorialSource));
         const dailyCopy = require('./editorialCopy').boundCopy(record, items);
         const teaser = require('./couponTeaser').boundTeaser(record, items);
         output.push({ id: id(category), name: categoryDisplayName(category, language),
-          ...editorialDescriptionFields(items, language, dailyCopy, teaser),
+          ...(protectSelections ? protectedDescriptionFields(items, language) : editorialDescriptionFields(items, language, dailyCopy, teaser)),
           icon: category.icon || '', isVip: category.isVip, editorialSource: category.editorialSource, source: { ...sourcePresentation(sourceByKey(category.editorialSource), language) },
           locked: state.locked, requiresAuth: state.requiresAuth, gate: state.gate,
-          items: items.map(row => summary(row, state.locked, language)) });
+          items: items.map(row => summary(row, state.locked, language, { protectSelections })) });
       }
       return { date: editionDate, categories: output };
     },

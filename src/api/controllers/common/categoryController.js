@@ -2,6 +2,7 @@
 const categoryService = require('../../services/common/categoryService');
 const { formatSuccess, formatError } = require('../../../utils/responseFormatter');
 const { validateCategoryAssignment, containsEditorialField } = require('../../services/common/editorialSources');
+const { validateRewardedGate } = require('../../services/common/rewardedGateOptions');
 
 /**
  * Normalise un champ i18n en { fr, en }.
@@ -104,8 +105,10 @@ class CategoryController {
       };
       // Porte de déblocage par pub : pertinente uniquement pour les free.
       // Pour la retirer côté update, envoyer `accessGate: null`.
-      if (selectedEditorialSource && !isVip) categoryData.accessGate = null;
-      else if (accessGate && !isVip) categoryData.accessGate = accessGate;
+      if (accessGate !== undefined && !isVip) {
+        try { categoryData.accessGate = validateRewardedGate(accessGate); }
+        catch (error) { return res.status(400).json({ success: false, error: error.message }); }
+      }
       // Sources externes (sync sortante bigwin -> wintips) : array filtre
       if (Array.isArray(externalSources)) {
         categoryData.externalSources = externalSources
@@ -174,7 +177,10 @@ class CategoryController {
 
       // Si la catégorie passe en VIP, on retire automatiquement la porte.
       if (updates.isVip === true) updates.accessGate = null;
-      if (updates.editorialSource && (updates.isVip !== undefined ? updates.isVip : current.isVip) === false) updates.accessGate = null;
+      if (updates.accessGate != null) {
+        try { validateRewardedGate(updates.accessGate); }
+        catch (error) { return res.status(400).json({ success: false, error: error.message }); }
+      }
 
       // Sources externes (sync sortante) : normalise et filtre les entrees invalides.
       if (Array.isArray(updates.externalSources)) {

@@ -12,12 +12,11 @@ const subscriptionService = require('../../services/user/subscriptionService');
 const catchAsync = require('../../../utils/catchAsync');
 const { AppError, ErrorCodes } = require('../../../utils/AppError');
 
-async function userHasAccessToCategory(userId, categoryId) {
-  try {
-    return await subscriptionService.hasAccessToCategory(userId, categoryId);
-  } catch (_) {
-    return false; // fail-open : on traite comme non-abonné
-  }
+async function userHasSubscription(userId) {
+  // Match editorialAccess and the legacy free catalogue: any currently active
+  // paid/package entitlement bypasses free rewarded gates. Never retain an old
+  // expired ad-state for a subscriber or start a new ad attempt for that user.
+  return (await subscriptionService.getActiveSubscriptions(userId)).some(sub => sub.package);
 }
 
 async function loadAccessibleCategory(categoryId) {
@@ -39,6 +38,7 @@ async function loadAccessibleCategory(categoryId) {
  * dans le `customData` des pubs récompensées + l'état courant.
  */
 exports.unlockCategory = catchAsync(async (req, res) => {
+  if (typeof res.set === 'function') res.set('Cache-Control', 'private, no-store');
   const { categoryId } = req.params;
   const body = req.body || {};
 
@@ -54,7 +54,7 @@ exports.unlockCategory = catchAsync(async (req, res) => {
   if (!accessGateService.categoryIsGated(category)) {
     throw new AppError('Ces coupons ne nécessitent pas de déblocage.', 400, ErrorCodes.VALIDATION_ERROR);
   }
-  if (await userHasAccessToCategory(req.user._id, category._id)) {
+  if (await userHasSubscription(req.user._id)) {
     throw new AppError("Ces coupons sont déjà accessibles avec ton abonnement.", 400, ErrorCodes.OPERATION_NOT_ALLOWED);
   }
 
@@ -81,10 +81,11 @@ exports.unlockCategory = catchAsync(async (req, res) => {
  * État de la porte de la catégorie pour l'utilisateur (polling après pub).
  */
 exports.getCategoryAccessState = catchAsync(async (req, res) => {
+  if (typeof res.set === 'function') res.set('Cache-Control', 'private, no-store');
   const { categoryId } = req.params;
 
   const category = await loadAccessibleCategory(categoryId);
-  const isSubscriber = await userHasAccessToCategory(req.user._id, category._id);
+  const isSubscriber = await userHasSubscription(req.user._id);
   const gateState = await accessGateService.getCategoryGateState(req.user._id, category, { isSubscriber });
 
   return res.status(200).json({

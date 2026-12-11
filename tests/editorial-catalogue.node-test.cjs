@@ -183,6 +183,18 @@ test('explicit adoption keeps legacy IDs/mappings; retired offers and archived s
   const req = { headers: { 'x-wintips-editorial': '1' } };
   assert.equal(showLegacyTicket(archived, req), false); assert.equal(showLegacyTicket(archived, req, { detail: true }), true); assert.equal(showLegacyTicket(archived, req, { history: true }), true);
 });
+
+test('catalogue maintenance preserves an existing free rewarded policy instead of silently removing it', () => {
+  const gate = { type: 'ad_reward', options: [{ durationMinutes: 60, adsRequired: 2 }] };
+  const original = createPlan({ categories: [], packages: [] }, config);
+  const state = { categories: original.operations.filter(row => row.collection === 'categories').map(row => row.after),
+    packages: original.operations.filter(row => row.collection === 'packages').map(row => row.after) };
+  state.categories.find(row => row.editorialSource === 'rdj_petit_journal').accessGate = gate;
+  assert.equal(createPlan(state, config).operations.length, 0);
+  const changed = clone(config); changed.categories.find(row => row.source === 'rdj_petit_journal').description.fr = 'Updated public description';
+  const next = createPlan(state, changed);
+  assert.deepEqual(next.operations.find(row => row.after.editorialSource === 'rdj_petit_journal').after.accessGate, gate);
+});
 test('ambiguous or owned source mappings and purchased managed package rewrites fail rather than silently migrate rights', () => {
   const active = { _id: { $oid: 'a'.repeat(24) }, isVip: false, isActive: true, editorialSource: 'rdj_petit_journal' };
   assert.throws(() => createPlan({ categories: [active], packages: [] }, config), { code: 'CATEGORY_MAPPING_REQUIRED' });

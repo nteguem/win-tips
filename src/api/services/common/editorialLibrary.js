@@ -4,6 +4,7 @@ const { editionDateFor } = require('./editorialCalendar');
 const { editorialAccess, requireEditorialAccess } = require('./editorialAccess');
 const { editorialDescriptionFields } = require('./editorialDescriptions');
 const { categoryDisplayName, sourcePresentation, payloadPresentation } = require('./editorialProductNames');
+const { rewardLocked, protectedDescriptionFields } = require('./editorialProtectedPreview');
 
 const id = value => String(value && value._id || value);
 const languageOf = lang => lang === 'en' ? 'en' : 'fr';
@@ -49,7 +50,9 @@ function safeSummary(value) {
 function withSelectionPreview(preview, payload, lang) {
   const value = payload?.selection?.label;
   const candidates = typeof value === 'string' ? [value] : [value?.[lang], value?.fr, value?.en];
-  const label = candidates.find(text => typeof text === 'string' && text.trim());
+  const numbers = payload?.selection?.orderedNumbers;
+  const label = payload?.kind === 'horse_racing' && Array.isArray(numbers) && numbers.length > 0 && numbers.every(Number.isSafeInteger)
+    ? numbers.join(' – ') : candidates.find(text => typeof text === 'string' && text.trim());
   const result = { ...preview };
   if (label !== undefined) result.selectionPreview = { label: label.trim() };
   if (Array.isArray(preview.legs) && Array.isArray(payload?.legs)) {
@@ -145,9 +148,10 @@ function createEditorialLibrary({ repository, clock, sourceMatchesCategory, summ
   }
   async function card(category, items, date, copies, stats, lang, user, requestDate, openings, instant) {
     const state = await editorialAccess(repository, category, user);
+    const protectSelections = rewardLocked(category, state);
     const source = sourceByKey(category.editorialSource);
     return { id: id(category), categoryId: id(category), name: categoryDisplayName(category, lang),
-      ...dailyDescription(category, items, copies, lang), icon: category.icon || '',
+      ...(protectSelections ? protectedDescriptionFields(items, lang) : dailyDescription(category, items, copies, lang)), icon: category.icon || '',
       isVip: category.isVip === true, editorialSource: category.editorialSource,
       source: { key: source.key, label: sourcePresentation(source, lang).label, kinds: [...source.kinds] },
       locked: state.locked, requiresAuth: state.requiresAuth, gate: state.gate,
@@ -161,7 +165,7 @@ function createEditorialLibrary({ repository, clock, sourceMatchesCategory, summ
       // Force the allowlisted preview even for subscribers. Raw summaries can
       // contain a selection; only the separately screened teaser is public.
       // Full structured content belongs inside the protected native reader.
-      previewItems: items.map(row => summary(row, true, lang)) };
+      previewItems: items.map(row => summary(row, true, lang, { protectSelections })) };
   }
   async function loadEdition(categoryId, date, requestDate) {
     if (!validId(categoryId)) throw failure('Coupon introuvable', 404);
@@ -204,11 +208,17 @@ function createEditorialLibrary({ repository, clock, sourceMatchesCategory, summ
       const language = languageOf(lang);
       const result = await card(category, items, editionDate, copies, stats, language, user, requestDate, openings, instant);
       result.selectionPreviewsAvailable = result.locked === false && items.length > 0;
+      // Plain source articles can carry further picks only inside their full
+      // text. Never pretend a generic selection heading is their whole coupon.
+      result.inlineSelectionsComplete = false;
       if (result.selectionPreviewsAvailable) {
         // This access-checked detail adds labels only. The public library and
         // locked previews keep their existing allowlist; analysis stays in content.
         result.previewItems = result.previewItems.map((preview, index) =>
           withSelectionPreview(preview, items[index].payload, language));
+        const complete = item => item.kind !== 'article' &&
+          (Array.isArray(item.legs) && item.legs.length > 0 ? item.legs.every(complete) : !!item.selectionPreview?.label);
+        result.inlineSelectionsComplete = result.previewItems.every(complete);
       }
       return result;
     },

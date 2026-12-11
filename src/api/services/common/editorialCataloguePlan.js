@@ -69,7 +69,7 @@ function createPlan(state, config, now = new Date().toISOString()) {
     if (!existing && currentCategories.some(row => idOf(row._id) === docId)) fail('ID_CONFLICT', 'Stable category ID already owned');
     const after = { ...(existing || {}), _id: oid(docId), catalogueKey: key, name: spec.name,
       description: spec.description, icon: spec.icon || '📰', isVip, isActive: true,
-      editorialSource: spec.source, accessGate: null, catalogueArchived: false };
+      editorialSource: spec.source, accessGate: isVip ? null : (existing?.accessGate ?? null), catalogueArchived: false };
     // No invented historical success percentage. External source associations
     // and all other existing fields remain byte-for-byte in adopted documents.
     if (!existing) { after.successRate = null; after.externalSources = []; }

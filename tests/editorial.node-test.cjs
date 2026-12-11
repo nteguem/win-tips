@@ -226,6 +226,7 @@ function categoryController(current) {
   const mocks = {
     '../../services/common/categoryService': service,
     '../../services/common/editorialSources': require('../src/api/services/common/editorialSources'),
+    '../../services/common/rewardedGateOptions': require('../src/api/services/common/rewardedGateOptions'),
     '../../../utils/responseFormatter': { formatSuccess: (res, data) => res.json(data), formatError: () => { throw new Error('Unexpected category error'); } },
   };
   const file = path.join(__dirname, '../src/api/controllers/common/categoryController.js');
@@ -250,6 +251,24 @@ test('nested Mongo operators cannot bypass editorial-source validation', async (
     const res = response(); await controller.updateCategory({ params: { id: 'category' }, body }, res);
     assert.equal(res.code, 400); assert.equal(calls.length, 0);
   }
+});
+
+test('free editorial BO edits preserve rewarded gates and explicit removal still works', async () => {
+  const gate = { type: 'ad_reward', options: [{ durationMinutes: 60, adsRequired: 2 }] };
+  const pair = categoryController(category({ accessGate: gate }));
+  let res = response();
+  await pair.controller.updateCategory({ params: { id: 'category' }, body: { description: 'New copy' } }, res);
+  assert.equal(res.code, 200); assert.equal(Object.hasOwn(pair.calls[0], 'accessGate'), false);
+  res = response(); await pair.controller.updateCategory({ params: { id: 'category' }, body: { accessGate: gate } }, res);
+  assert.equal(res.code, 200); assert.deepEqual(pair.calls[1].accessGate, gate);
+  res = response(); await pair.controller.updateCategory({ params: { id: 'category' }, body: { accessGate: null } }, res);
+  assert.equal(res.code, 200); assert.equal(pair.calls[2].accessGate, null);
+  res = response(); await pair.controller.createCategory({ body: { name: { fr: 'New', en: 'New' },
+    isVip: false, editorialSource: 'rdj_petit_journal', accessGate: gate } }, res);
+  assert.equal(res.code, 201); assert.deepEqual(pair.calls[3].accessGate, gate);
+  res = response(); await pair.controller.updateCategory({ params: { id: 'category' }, body: {
+    accessGate: { type: 'ad_reward', options: [{ durationMinutes: 60, adsRequired: 0 }] } } }, res);
+  assert.equal(res.code, 400); assert.equal(pair.calls.length, 4);
 });
 test('every category write requires an admin session while reads stay public for the app', () => {
   const routes = {}, module = { exports: {} };
