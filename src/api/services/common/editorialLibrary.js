@@ -4,7 +4,7 @@ const { editionDateFor } = require('./editorialCalendar');
 const { editorialAccess, requireEditorialAccess } = require('./editorialAccess');
 const { editorialDescriptionFields } = require('./editorialDescriptions');
 const { categoryDisplayName, sourcePresentation, payloadPresentation } = require('./editorialProductNames');
-const { rewardLocked, protectedDescriptionFields } = require('./editorialProtectedPreview');
+const { rewardLocked } = require('./editorialProtectedPreview');
 
 const id = value => String(value && value._id || value);
 const languageOf = lang => lang === 'en' ? 'en' : 'fr';
@@ -133,7 +133,7 @@ function createEditorialLibrary({ repository, clock, sourceMatchesCategory, summ
     if (selected.length > 100) throw failure('Edition trop volumineuse', 503);
     return selected;
   }
-  function dailyDescription(category, items, copies, lang) {
+  function dailyDescription(category, items, copies, lang, publicPreview = false) {
     if (category.editorialSource === 'wintips_daily_vip') {
       const description = lang === 'en' ? 'One accumulator. Target odds 3–3.5. Odds may change.' : 'Un combiné. Objectif de cote 3–3,5. Les cotes peuvent évoluer.';
       return { description, editorialDescription: description };
@@ -144,14 +144,14 @@ function createEditorialLibrary({ repository, clock, sourceMatchesCategory, summ
     // Read-time presentation only: one short hook, regardless of match count.
     // Existing source content and immutable notification snapshots stay intact.
     const teaser = require('./couponTeaser').boundTeaser(record, items);
-    return editorialDescriptionFields(items, lang, copy, teaser);
+    return editorialDescriptionFields(items, lang, copy, teaser, { publicPreview });
   }
   async function card(category, items, date, copies, stats, lang, user, requestDate, openings, instant) {
     const state = await editorialAccess(repository, category, user);
     const protectSelections = rewardLocked(category, state);
     const source = sourceByKey(category.editorialSource);
     return { id: id(category), categoryId: id(category), name: categoryDisplayName(category, lang),
-      ...(protectSelections ? protectedDescriptionFields(items, lang) : dailyDescription(category, items, copies, lang)), icon: category.icon || '',
+      ...dailyDescription(category, items, copies, lang, protectSelections), icon: category.icon || '',
       isVip: category.isVip === true, editorialSource: category.editorialSource,
       source: { key: source.key, label: sourcePresentation(source, lang).label, kinds: [...source.kinds] },
       locked: state.locked, requiresAuth: state.requiresAuth, gate: state.gate,

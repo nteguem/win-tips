@@ -5,7 +5,7 @@ const { editionDateFor } = require('./editorialCalendar');
 const { editorialAccess, requireEditorialAccess } = require('./editorialAccess');
 const { editorialDescriptionFields } = require('./editorialDescriptions');
 const { categoryDisplayName, sourcePresentation, productTitle, payloadPresentation } = require('./editorialProductNames');
-const { rewardLocked, publicEventTitle, protectedDescriptionFields } = require('./editorialProtectedPreview');
+const { rewardLocked, publicEventTitle, publicArtworkUrl } = require('./editorialProtectedPreview');
 
 const pickLang = (value, lang) => typeof value === 'string' ? value : (value && (value[lang] || value.fr || value.en)) || '';
 const id = value => String(value && value._id || value);
@@ -74,6 +74,10 @@ function summary(row, locked, lang, { protectSelections = false } = {}) {
     ...metadata(p, lang) };
   if (!locked) out.summary = p.summary;
   for (const key of ['competition', 'teams', 'sourceTimeLabel', ...(protectSelections ? [] : ['artworkUrl'])]) if (own(p, key)) out[key] = p[key];
+  if (protectSelections) {
+    const artwork = publicArtworkUrl(p);
+    if (artwork) out.artworkUrl = artwork;
+  }
   if (p.race) {
     const { runners, ...race } = p.race;
     out.race = race; // Race card metadata is public; tips/runners odds stay in detail.
@@ -185,7 +189,7 @@ function createEditorialService({ repository, clock = () => new Date(), importEn
         const dailyCopy = require('./editorialCopy').boundCopy(record, items);
         const teaser = require('./couponTeaser').boundTeaser(record, items);
         output.push({ id: id(category), name: categoryDisplayName(category, language),
-          ...(protectSelections ? protectedDescriptionFields(items, language) : editorialDescriptionFields(items, language, dailyCopy, teaser)),
+          ...editorialDescriptionFields(items, language, dailyCopy, teaser, { publicPreview: protectSelections }),
           icon: category.icon || '', isVip: category.isVip, editorialSource: category.editorialSource, source: { ...sourcePresentation(sourceByKey(category.editorialSource), language) },
           locked: state.locked, requiresAuth: state.requiresAuth, gate: state.gate,
           items: items.map(row => summary(row, state.locked, language, { protectSelections })) });

@@ -23,6 +23,19 @@ function publicEventTitle(payload, lang = 'fr') {
   return sourcePresentation(sourceByKey(payload?.source), lang)?.label || (lang === 'en' ? 'Today’s coupon' : 'Coupon du jour');
 }
 
+function publicArtworkUrl(payload) {
+  // The collector's publisher matchup template shows the two participants,
+  // not a screenshot of the protected pick. Keep arbitrary artwork private.
+  if (!['rdj_petit_journal', 'rdj_turf_quinte'].includes(payload?.source) ||
+      !payload?.teams?.home?.name || !payload?.teams?.away?.name) return null;
+  let uri;
+  try { uri = new URL(payload.artworkUrl); } catch (_) { return null; }
+  return uri.protocol === 'https:' && uri.hostname === 'img.ruedesjoueurs.com' &&
+    !uri.username && !uri.password && !uri.port && !uri.search && !uri.hash &&
+    /^\/images\/pronostic-match\/\d+-visuel-[a-f\d]+\.(?:jpe?g|png|webp)$/i.test(uri.pathname)
+    ? uri.href : null;
+}
+
 function protectedDescriptionFields(items, lang) {
   // Text in source titles, summaries, generated copy and artwork can carry a
   // pick. While this gate is locked use event facts only, never infer safety
@@ -32,4 +45,4 @@ function protectedDescriptionFields(items, lang) {
   return { description, editorialDescription: description, shortDescription: description, longDescription: description };
 }
 
-module.exports = { rewardConfigured, rewardLocked, publicEventTitle, protectedDescriptionFields };
+module.exports = { rewardConfigured, rewardLocked, publicEventTitle, publicArtworkUrl, protectedDescriptionFields };
