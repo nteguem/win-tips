@@ -47,12 +47,47 @@ function sourceLong(rows, language, publicPreview = false) {
   return publicLong(chosen.join(' • '), rows, publicPreview);
 }
 
+function completePublicSummary(value, language) {
+  if (typeof value !== 'string') return '';
+  // Source summaries are byte/character prefixes of the full reader. Intl's
+  // last segment can therefore be an unfinished word, not a whole sentence.
+  return [...new Intl.Segmenter(language, { granularity: 'sentence' }).segment(value)]
+    .map(part => part.segment.trim())
+    .filter(sentence => /[.!?]["'\u2019\u201d\u00bb)\]]*$/u.test(sentence) && !/\.\.\.|\u2026/u.test(sentence))
+    .join(' ');
+}
+
+function publicNativeRace(item) {
+  // The native text transport retains no structured race. Recover only its
+  // public course identity, bound to the exact dated publisher URL and ID.
+  // Never read its headline, summary, analysis or horse selection for this.
+  if (item.source !== 'rdj_turf_quinte' || item.kind !== 'article' || item.sport?.key !== 'horse_racing') return null;
+  const course = item.competition?.name;
+  if (typeof course !== 'string' || !course.trim() || course.length > 180 || /[<>\p{Cc}\p{Cf}\p{Cs}]/u.test(course)) return null;
+  let url;
+  try { url = new URL(item.sourceUrl); } catch (_) { return null; }
+  if (url.protocol !== 'https:' || !['www.ruedesjoueurs.com', 'ruedesjoueurs.com'].includes(url.hostname) ||
+      url.username || url.password || url.port || url.search || url.hash) return null;
+  const match = /^\/turf\/pronostic-turf\/course\/(\d{2})-(\d{2})-(\d{4})\/R([1-9]\d?)\/C([1-9]\d?)\/(prix-[a-z]+(?:-[a-z]+)*)\.html$/i.exec(url.pathname);
+  if (!match) return null;
+  const [, day, month, year, meeting, race, slug] = match;
+  const date = `${year}-${month}-${day}`;
+  if (item.editionDate !== date || item.sourceId !== `${date}-R${meeting}C${race}`) return null;
+  return { name: slug.split('-').map(word => word[0].toUpperCase() + word.slice(1).toLowerCase()).join(' '),
+    racecourse: course.trim(), meetingNumber: Number(meeting), raceNumber: Number(race) };
+}
+
 function withoutPrivateAnalysis(item) {
   // Deliberately project only the inputs used by the public copy renderers.
   // A raw title (including a short pick such as "1X") and unknown fields are
   // not public participant metadata and must never become a fallback label.
   const { kind, sourceId, teams, race, summary, selection } = item;
-  return { kind, sourceId, teams, race, summary, selection,
+  const nativeRace = publicNativeRace(item);
+  // A native Quinté summary is itself horse commentary. Use course facts only,
+  // even when that commentary happens to fit the football context grammar.
+  const publicSummary = item.source === 'rdj_turf_quinte' ? {} : {
+    fr: completePublicSummary(summary?.fr, 'fr'), en: completePublicSummary(summary?.en, 'en') };
+  return { kind: nativeRace ? 'horse_racing' : kind, sourceId, teams, race: nativeRace || race, summary: publicSummary, selection,
     ...(Array.isArray(item.legs) ? { legs: item.legs.map(withoutPrivateAnalysis) } : {}) };
 }
 
@@ -86,8 +121,15 @@ function publicShort(rows, language, copy, teaser, fallback) {
 // Locked storefronts can use screened public summaries/copy, but never extract
 // a contextual sentence from the private analysis as a fallback.
 function editorialDescriptionFields(rows, lang = 'fr', copy = null, teaser = null, { fallback = null, publicPreview = false } = {}) {
-  if (publicPreview) rows = rows.map(row => row.payload
-    ? { ...row, payload: withoutPrivateAnalysis(row.payload) } : withoutPrivateAnalysis(row));
+  if (publicPreview) {
+    // Native horse text has no structured runners against which to screen
+    // optional generated copy. Its locked preview is course facts only.
+    if (rows.some(row => (row.payload || row).source === 'rdj_turf_quinte' && (row.payload || row).kind === 'article')) {
+      copy = null; teaser = null;
+    }
+    rows = rows.map(row => row.payload
+      ? { ...row, payload: withoutPrivateAnalysis(row.payload) } : withoutPrivateAnalysis(row));
+  }
   const language = lang === 'en' ? 'en' : 'fr';
   const empty = language === 'en' ? 'This edition is not available yet.' : 'Cette edition n’est pas encore disponible.';
   const candidate = (teaser ? teaser.body[language] : compactEditorialDescription(rows, language, copy)) || fallback || empty;

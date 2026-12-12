@@ -156,3 +156,89 @@ test('A long public context remains whole in the long field and uses real teams 
     assert.doesNotMatch(fields.shortDescription, /\.\.\.|\u2026/);
   }
 });
+
+for (const lang of ['fr', 'en']) test(`${lang}: a source summary cut inside a word never becomes public presentation`, async () => {
+  const f = fixture();
+  f.row.payload.summary = {
+    fr: "Villarreal a remporté ses deux précédents matchs en Liga, à l'extérieur co",
+    en: 'Villarreal have won their previous two matches in La Liga, away fr',
+  };
+  const before = clone(f.row);
+  for (const card of [(await f.service.library({ lang })).categories[0],
+    (await f.service.feed({ lang })).categories[0], await f.service.edition(categoryId, date, { lang })]) {
+    assert.equal(card.description, 'Villarreal — Rayo Vallecano');
+    assert.equal(card.longDescription, card.description); noProtectedContent(card);
+  }
+  assert.deepEqual(f.row, before);
+});
+
+test('A complete public source sentence is retained while its following truncated sentence is removed', () => {
+  const f = fixture();
+  const whole = { fr: 'Villarreal reste sur 4 victoires.', en: 'Villarreal are back after 4 victories.' };
+  f.row.payload.summary = {
+    fr: whole.fr + ' Villarreal a remporté ses deux précédents matchs en Liga, à l\'extérieur co',
+    en: whole.en + ' Villarreal have won their previous two matches in La Liga, away fr',
+  };
+  for (const lang of ['fr', 'en']) {
+    const fields = editorialDescriptionFields([f.row], lang, null, null, { publicPreview: true });
+    assert(fields.description.endsWith(whole[lang])); assert(fields.longDescription.endsWith(whole[lang]));
+    assert.doesNotMatch(JSON.stringify(fields), /away fr|extérieur co/);
+  }
+});
+
+for (const lang of ['fr', 'en']) test(`${lang}: native Quinté presentation uses the real dated course facts and no horse commentary`, async () => {
+  const f = fixture();
+  Object.assign(f.row, { source: 'rdj_turf_quinte', sourceId: date + '-R1C4' });
+  Object.assign(f.row.payload, { source: f.row.source, sourceId: f.row.sourceId,
+    sourceUrl: 'https://www.ruedesjoueurs.com/turf/pronostic-turf/course/12-12-2026/R1/C4/prix-octave-douesnel.html',
+    sport: { key: 'horse_racing', name: 'Courses hippiques' }, competition: { name: 'Vincennes' },
+    summary: { fr: 'PRIVATE_RUNNER reste sur 4 victoires.', en: 'PRIVATE_RUNNER are back after 4 victories.' } });
+  delete f.row.payload.teams; delete f.row.payload.artworkUrl;
+  // This fixture's category must follow its actual source, as in production.
+  const rows = [f.row], category = { _id: categoryId, isActive: true, isVip: false,
+    editorialSource: 'rdj_turf_quinte', name: { fr: 'Quinté gratuit', en: 'Free Quinté' } };
+  const repo = { categories: async () => [category], category: async () => category,
+    items: async () => rows, item: async () => rows[0], copies: async () => [],
+    availableDates: async () => [date], reviewSummaries: async () => [], openingCounts: async () => [],
+    hasAnySubscription: async () => false, hasCategoryAccess: async () => false,
+    gate: async () => ({ gated: true, locked: true, offers: [{ durationMinutes: 60, adsRequired: 2 }] }) };
+  const service = createEditorialService({ repository: repo, clock: () => new Date(date + 'T12:00:00Z') });
+  const before = clone(rows);
+  for (const card of [(await service.library({ lang })).categories[0],
+    (await service.feed({ lang })).categories[0], await service.edition(categoryId, date, { lang })]) {
+    assert.equal(card.description, 'Prix Octave Douesnel · Vincennes · R1C4');
+    assert.equal(card.longDescription, card.description); assert.equal(card.locked, true);
+    assert.doesNotMatch(JSON.stringify(card), /PRIVATE_RUNNER/); noProtectedContent(card);
+  }
+  await assert.rejects(service.content(categoryId, date, { lang }), { statusCode: 401 });
+  assert.deepEqual(rows, before);
+});
+
+test('Native Quinté metadata cannot come from another date, course identity, host or a title containing a pick', () => {
+  const payload = { source: 'rdj_turf_quinte', sourceId: date + '-R1C4', editionDate: date,
+    sourceUrl: 'https://www.ruedesjoueurs.com/turf/pronostic-turf/course/12-12-2026/R1/C4/prix-octave-douesnel.html',
+    kind: 'article', sport: { key: 'horse_racing' }, competition: { name: 'Vincennes' },
+    title: { fr: '1X', en: '1X' }, selection: { label: { fr: '1X', en: '1X' } } };
+  for (const changed of [
+    { sourceId: date + '-R1C5' }, { editionDate: '2026-12-11' }, { source: 'rdj_petit_journal' },
+    { sourceUrl: payload.sourceUrl.replace('www.ruedesjoueurs.com', 'evil.invalid') },
+    { sourceUrl: payload.sourceUrl + '?pick=1X' }, { sourceUrl: payload.sourceUrl.replace('prix-octave-douesnel', '1x') },
+  ]) {
+    const fields = editorialDescriptionFields([{ payload: { ...payload, ...changed } }], 'fr', null, null, { publicPreview: true });
+    assert.doesNotMatch(JSON.stringify(fields), /Prix Octave Douesnel|R1C4|1X/);
+  }
+});
+
+test('Locked native Quinté ignores optional horse commentary in generated copy and teaser', () => {
+  const payload = { source: 'rdj_turf_quinte', sourceId: date + '-R1C4', editionDate: date,
+    sourceUrl: 'https://www.ruedesjoueurs.com/turf/pronostic-turf/course/12-12-2026/R1/C4/prix-octave-douesnel.html',
+    kind: 'article', sport: { key: 'horse_racing' }, competition: { name: 'Vincennes' },
+    selection: { label: { fr: 'Sélection Quinté+', en: 'Quinté+ selection' } } };
+  const body = { fr: 'PRIVATE_RUNNER reste sur 4 victoires.', en: 'PRIVATE_RUNNER are back after 4 victories.' };
+  for (const lang of ['fr', 'en']) {
+    const fields = editorialDescriptionFields([{ payload }], lang, { body }, { body }, { publicPreview: true });
+    assert.equal(fields.description, 'Prix Octave Douesnel · Vincennes · R1C4');
+    assert.equal(fields.longDescription, fields.description);
+    assert.doesNotMatch(JSON.stringify(fields), /PRIVATE_RUNNER/);
+  }
+});
