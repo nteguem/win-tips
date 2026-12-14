@@ -55,32 +55,35 @@ def winner(side):
 
 
 class SelectionPolicyTests(unittest.TestCase):
-    def test_every_leg_must_be_priced_from_1_40_to_1_60(self):
+    def test_every_leg_must_be_priced_from_1_30_to_1_90(self):
+        # A leg outside 1.30-1.90 is refused even when the total stays within 3-4.
+        below = [synthetic(0, {'Unibet': '1.80'}), synthetic(1, {'Unibet': '1.40'})]
+        self.assertIsNone(d.choose(below + [synthetic(2, {'Unibet': '1.29'})]))
+        above = [synthetic(0, {'Unibet': '1.30'}), synthetic(1, {'Unibet': '1.30'})]
+        self.assertIsNone(d.choose(above + [synthetic(2, {'Unibet': '1.91'})]))
         pair = [synthetic(0, {'Unibet': '1.50'}), synthetic(1, {'Unibet': '1.50'})]
-        for price in ('1.39', '1.61', '2.10'):
-            with self.subTest(price=price):
-                self.assertIsNone(d.choose(pair + [synthetic(2, {'Unibet': price})]))
         legs, books, label, total = d.choose(pair + [synthetic(2, {'Unibet': '1.45'})])
         self.assertEqual((label, books, total), ('Unibet', ('Unibet',) * 3, Decimal('3.26')))
 
-    def test_unrounded_total_must_stay_within_3_and_3_5(self):
+    def test_unrounded_total_must_stay_within_3_and_4(self):
         def total(*prices):
             return d.choose([synthetic(n, {'Unibet': p}) for n, p in enumerate(prices)])
-        # 2.9988 would display as 3.00 and 3.500016 as 3.50: both are refused.
+        # 2.9988 would display as 3.00 and 4.00113 as 4.00: both are refused.
         self.assertIsNone(total('1.40', '1.40', '1.53'))
-        self.assertIsNone(total('1.42', '1.56', '1.58'))
+        self.assertIsNone(total('1.46', '1.45', '1.89'))
         self.assertIsNone(total('1.40', '1.40', '1.40'))
         self.assertIsNone(total('1.60', '1.60', '1.60'))
         self.assertEqual(total('1.40', '1.44', '1.49')[3], Decimal('3.00'))
         self.assertEqual(total('1.43', '1.53', '1.59')[3], Decimal('3.48'))
+        self.assertEqual(total('1.45', '1.45', '1.90')[3], Decimal('3.99'))
 
-    def test_closest_total_to_3_25_wins_among_single_bookmaker_coupons(self):
+    def test_closest_total_to_3_50_wins_among_single_bookmaker_coupons(self):
         legs = [synthetic(0, {'Unibet': '1.40'}), synthetic(1, {'Unibet': '1.45'}),
                 synthetic(2, {'Unibet': '1.60'}), synthetic(3, {'Unibet': '1.55'})]
-        # 1.40 x 1.45 x 1.60 = 3.248; the others give 3.1465, 3.472 and 3.596 (> 3.5).
+        # 1.40 x 1.60 x 1.55 = 3.472 is closest to 3.50; the others give 3.1465, 3.248 and 3.596.
         chosen = d.choose(legs)
-        self.assertEqual(sorted(c['sourceId'] for c in chosen[0]), ['sp900000', 'sp900001', 'sp900002'])
-        self.assertEqual(chosen[3], Decimal('3.25'))
+        self.assertEqual(sorted(c['sourceId'] for c in chosen[0]), ['sp900000', 'sp900002', 'sp900003'])
+        self.assertEqual(chosen[3], Decimal('3.47'))
 
     def test_one_bookmaker_coupon_is_preferred_to_a_closer_mixed_total(self):
         legs = [synthetic(0, {'Unibet': '1.40', 'Winamax': '1.45'}), synthetic(1, {'Unibet': '1.50'}),
@@ -134,7 +137,7 @@ class ValidationPolicyTests(unittest.TestCase):
 
     def test_leg_price_leg_count_and_bookmaker_label_are_enforced(self):
         coupon = self.coupon()
-        coupon['legs'][2]['selection']['odds'] = 1.61
+        coupon['legs'][2]['selection']['odds'] = 1.91
         with self.assertRaisesRegex(d.DailyVipError, 'leg_odds_outside_policy'):
             d.validate(coupon, DAY, NOW)
         coupon = self.coupon()
@@ -641,8 +644,8 @@ class RdjAdapterTests(unittest.TestCase):
         # 21:00 Paris wall clock on the page is 20:00 GMT.
         self.assertEqual(value['startsAtUtc'], '2026-12-03T20:00:00Z')
         self.assertEqual(value['observedAtUtc'], '2026-12-03T14:57:10Z')
-        # Verified, but 1.65 is above the 1.60 leg ceiling: never a VIP leg.
-        self.assertEqual(d.leg_prices(value), {})
+        # 1.65 sits inside the 1.30-1.90 leg band: usable as a VIP leg.
+        self.assertEqual(d.leg_prices(value), {'Unibet': Decimal('1.65')})
 
     def test_wrong_edition_window_and_redirect_are_refused(self):
         with self.assertRaisesRegex(rdj.RdjCandidateError, 'wrong_edition'):

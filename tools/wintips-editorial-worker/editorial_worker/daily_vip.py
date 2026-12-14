@@ -39,14 +39,14 @@ RDJ_PREDICTION_PATH = re.compile(r'/pronostic/(?!statistiques/)[^/?#]+-(\d{1,12}
 MAX_CANDIDATES = 40
 MAX_AGE_SECONDS = 900
 # Business policy of the WinTips daily VIP coupon (owner decision, 2026-12-03):
-# exactly three independent selections, each priced 1.40 to 1.60, total 3 to
-# 3.5, every kickoff at or after 12:00 GMT on the edition day.
+# exactly three independent selections, each priced 1.30 to 1.90, total 3 to
+# 4, every kickoff at or after 12:00 GMT on the edition day.
 LEG_COUNT = 3
-LEG_MIN_ODDS, LEG_MAX_ODDS = Decimal('1.40'), Decimal('1.60')
-MIN_TOTAL_ODDS, MAX_TOTAL_ODDS, TARGET_TOTAL_ODDS = Decimal('3'), Decimal('3.5'), Decimal('3.25')
+LEG_MIN_ODDS, LEG_MAX_ODDS = Decimal('1.30'), Decimal('1.90')
+MIN_TOTAL_ODDS, MAX_TOTAL_ODDS, TARGET_TOTAL_ODDS = Decimal('3'), Decimal('4'), Decimal('3.50')
 EARLIEST_KICKOFF_UTC = dt_time(12, 0)
-POLICY = {'minTotalOdds': 3, 'targetMaxTotalOdds': 3.5, 'maxTotalOdds': 3.5,
-          'minLegOdds': 1.4, 'maxLegOdds': 1.6, 'legs': 3, 'earliestKickoffUtc': '12:00'}
+POLICY = {'minTotalOdds': 3, 'targetMaxTotalOdds': 4, 'maxTotalOdds': 4,
+          'minLegOdds': 1.3, 'maxLegOdds': 1.9, 'legs': 3, 'earliestKickoffUtc': '12:00'}
 MIXED_BOOKMAKERS = 'Multi-bookmakers'
 PUBLISHERS = {frozenset({'sportytrader'}): 'SportyTrader', frozenset({'rdj'}): 'RueDesJoueurs',
               frozenset({'sportytrader', 'rdj'}): 'SportyTrader + RueDesJoueurs'}
@@ -601,7 +601,7 @@ def independent(group):
 
 
 def choose(candidates):
-    """Three independent legs, each 1.40-1.60, total 3-3.5, closest to 3.25.
+    """Three independent legs, each 1.30-1.90, total 3-4, closest to 3.50.
 
     One bookmaker for every leg is always preferred, because that coupon can be
     placed as published. Only when no single bookmaker fits are the legs' own
@@ -940,11 +940,11 @@ def collect(edition, fetcher, *, now, lead=30, exclude_fixtures=None):
                 'sportyTraderCandidateCount': len(sporty), 'rueDesJoueursCandidateCount': len(rdj_candidates),
                 'inPolicyCandidateCount': sum(1 for c in candidates if leg_prices(c)),
                 'discoveryUrl': INDEX_URL, 'discoveryUrls': discovery_urls + list(daily_vip_rdj.INDEXES),
-                'policy': 'explicit-publisher-picks-3-legs-1.40-1.60-total-3-to-3.5-from-12h-gmt-v2',
+                'policy': 'explicit-publisher-picks-3-legs-1.30-1.90-total-3-to-4-from-12h-gmt-v3',
                 'selectionMethod': 'single-bookmaker-first-closest-total-to-3.25-not-a-predicted-win-rate',
                 'resultTracking': 'pending-needs-verified-settlement',
                 'candidateSources': [{'predictionUrl': n['sourceUrl'], 'oddsUrl': n['oddsUrl'],
                      'sourceId': n['sourceId'], 'origins': origins(n), 'market': n['pick']['raw'],
                      'observedAtUtc': n['observedAtUtc'], 'startsAtUtc': n['startsAtUtc'],
                      'prices': {book: str(price) for book, price in sorted(n['prices'].items())}} for n in candidates],
-                'noCouponReason': None if item else 'no_three_independent_picks_priced_1.40_to_1.60_within_total_3_to_3.5'}}
+                'noCouponReason': None if item else 'no_three_independent_picks_priced_1.30_to_1.90_within_total_3_to_4'}}

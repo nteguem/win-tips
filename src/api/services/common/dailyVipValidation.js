@@ -3,12 +3,12 @@ const { editionDateFor } = require('./editorialCalendar');
 
 const SOURCE = 'wintips_daily_vip';
 const INDEX_URL = 'https://www.sportytrader.com/pronostics/';
-// Owner policy (2026-12-03): exactly three independent selections, each priced
-// 1.40 to 1.60, total 3 to 3.5, every kickoff at or after 12:00 GMT.
-const POLICY = Object.freeze({ minTotalOdds: 3, targetMaxTotalOdds: 3.5, maxTotalOdds: 3.5,
-  minLegOdds: 1.4, maxLegOdds: 1.6, legs: 3, earliestKickoffUtc: '12:00' });
-const LEG_MIN_MILLI = 1400;
-const LEG_MAX_MILLI = 1600;
+// Owner policy (2026-12-14): exactly three independent selections, each priced
+// 1.30 to 1.90, total 3 to 4, every kickoff at or after 12:00 GMT.
+const POLICY = Object.freeze({ minTotalOdds: 3, targetMaxTotalOdds: 4, maxTotalOdds: 4,
+  minLegOdds: 1.3, maxLegOdds: 1.9, legs: 3, earliestKickoffUtc: '12:00' });
+const LEG_MIN_MILLI = 1300;
+const LEG_MAX_MILLI = 1900;
 const PUBLISHERS = ['SportyTrader', 'RueDesJoueurs', 'SportyTrader + RueDesJoueurs'];
 const RDJ_PREDICTION = /^\/pronostic\/(?!statistiques\/)[^/?#]+-\d{1,12}\.html$/;
 const SPORTS = ['football', 'tennis', 'basketball', 'volleyball', 'handball', 'rugby', 'ice_hockey', 'baseball', 'american_football'];
@@ -148,7 +148,7 @@ function normalizeDailyVip(input, editionDate) {
         bookmaker: text(value.provenance.bookmaker, 'provenance.bookmaker', 80) };
       if (Date.parse(out.provenance.observedAtUtc) >= Date.parse(out.startsAtUtc)) throw failure('Cote observee apres le depart');
       const legOdds = oddsUnits(out.selection.odds, 3);
-      if (legOdds < LEG_MIN_MILLI || legOdds > LEG_MAX_MILLI) throw failure('Chaque selection doit etre cotee entre 1,40 et 1,60');
+      if (legOdds < LEG_MIN_MILLI || legOdds > LEG_MAX_MILLI) throw failure('Chaque selection doit etre cotee entre 1,30 et 1,90');
       if (Date.parse(out.startsAtUtc) < Date.parse(`${editionDate}T${POLICY.earliestKickoffUtc}:00Z`))
         throw failure('Les rencontres du combine commencent a partir de 12h00 GMT');
       return out;

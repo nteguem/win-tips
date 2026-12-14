@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { normalizeDailyVip, POLICY, SOURCE } = require('../src/api/services/common/dailyVipValidation');
 const { validateBatch } = require('../src/api/services/common/editorialValidation');
 
-// Owner policy (2026-12-03): exactly three legs, each 1.40-1.60, total 3-3.5.
+// Owner policy (2026-12-14): exactly three legs, each 1.30-1.90, total 3-4.
 const edition = '2026-11-19';
 function fixture(odds = [1.425, 1.5, 1.52], totalOdds = 3.25) {
   const legs = odds.map((odd, index) => {
@@ -79,8 +79,8 @@ test('exactly three legs are required', () => {
   assert.throws(() => normalize(fixture([1.4, 1.4, 1.4, 1.4], 3.84)), { statusCode: 400 });
 });
 
-test('every leg must be priced from 1.40 to 1.60 even when the total is consistent', () => {
-  for (const [odds, total] of [[[1.399, 1.5, 1.6], 3.36], [[1.601, 1.5, 1.4], 3.36], [[1.9, 1.3, 1.4], 3.46]]) {
+test('every leg must be priced from 1.30 to 1.90 even when the total is consistent', () => {
+  for (const [odds, total] of [[[1.299, 1.6, 1.6], 3.33], [[1.901, 1.4, 1.4], 3.73], [[2.1, 1.4, 1.35], 3.97]]) {
     assert.throws(() => normalize(fixture(odds, total)), { statusCode: 400 }, odds.join(' x '));
   }
   assert.equal(normalize(fixture([1.4, 1.6, 1.5], 3.36)).selection.totalOdds, 3.36);
@@ -93,10 +93,10 @@ test('real products below three stay outside policy even when display would roun
   }
 });
 
-test('real products above three point five stay outside policy despite display rounding', () => {
-  // 1.42 x 1.56 x 1.58 = 3.500016
-  assert.throws(() => normalize(fixture([1.42, 1.56, 1.58], 3.5)), { statusCode: 400 });
-  assert.throws(() => normalize(fixture([1.6, 1.6, 1.6], 4.1)), { statusCode: 400 });
+test('real products above four stay outside policy despite display rounding', () => {
+  // 1.46 x 1.45 x 1.89 = 4.00113
+  assert.throws(() => normalize(fixture([1.46, 1.45, 1.89], 4)), { statusCode: 400 });
+  assert.throws(() => normalize(fixture([1.7, 1.7, 1.7], 4.91)), { statusCode: 400 });
 });
 
 test('invented extra precision, malformed values and non-source numeric types remain invalid', () => {
@@ -124,14 +124,14 @@ test('unknown coupon, leg, selection and provenance fields remain rejected', () 
 });
 
 test('integer milli-odds validation agrees with an independent BigInt decimal oracle', () => {
-  const values = [1300, 1399, 1400, 1401, 1425, 1450, 1475, 1499, 1500, 1501, 1525, 1550, 1575, 1599, 1600, 1601, 1700];
+  const values = [1299, 1300, 1301, 1399, 1400, 1450, 1500, 1550, 1600, 1601, 1700, 1800, 1899, 1900, 1901, 2100];
   const check = units => {
     const numerator = units.reduce((product, unit) => product * BigInt(unit), 1n);
     const denominator = 1000n ** BigInt(units.length);
     const hundredths = (numerator * 100n + denominator / 2n) / denominator;
     const input = fixture(units.map(unit => unit / 1000), Number(hundredths) / 100);
-    const legsInPolicy = units.length === 3 && units.every(unit => unit >= 1400 && unit <= 1600);
-    if (legsInPolicy && numerator >= 3n * denominator && numerator <= 7n * denominator / 2n) {
+    const legsInPolicy = units.length === 3 && units.every(unit => unit >= 1300 && unit <= 1900);
+    if (legsInPolicy && numerator >= 3n * denominator && numerator <= 4n * denominator) {
       assert.equal(normalize(input).selection.totalOdds, Number(hundredths) / 100, units.join(' x '));
     } else {
       assert.throws(() => normalize(input), { statusCode: 400 }, units.join(' x '));
