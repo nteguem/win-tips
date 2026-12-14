@@ -74,13 +74,16 @@ test('half-cent final products use exact decimal half-up rounding', () => {
   assert.equal(normalize(fixture([1.401, 1.5, 1.6], 3.36)).selection.totalOdds, 3.36);
 });
 
-test('exactly three legs are required', () => {
+test('two or three legs are required, and a pair must reach the total alone', () => {
+  // 1.75 x 1.97 = 3.4475: a verified pair is a complete coupon.
+  assert.equal(normalize(fixture([1.75, 1.97], 3.45)).selection.totalOdds, 3.45);
+  assert.throws(() => normalize(fixture([1.9], 1.9)), { statusCode: 400 });
   assert.throws(() => normalize(fixture([1.6, 1.5], 2.4)), { statusCode: 400 });
   assert.throws(() => normalize(fixture([1.4, 1.4, 1.4, 1.4], 3.84)), { statusCode: 400 });
 });
 
-test('every leg must be priced from 1.30 to 1.90 even when the total is consistent', () => {
-  for (const [odds, total] of [[[1.299, 1.6, 1.6], 3.33], [[1.901, 1.4, 1.4], 3.73], [[2.1, 1.4, 1.35], 3.97]]) {
+test('every leg must be priced from 1.30 to 2.00 even when the total is consistent', () => {
+  for (const [odds, total] of [[[1.299, 1.6, 1.6], 3.33], [[2.001, 1.4, 1.4], 3.92], [[2.1, 1.4, 1.35], 3.97]]) {
     assert.throws(() => normalize(fixture(odds, total)), { statusCode: 400 }, odds.join(' x '));
   }
   assert.equal(normalize(fixture([1.4, 1.6, 1.5], 3.36)).selection.totalOdds, 3.36);
@@ -124,13 +127,13 @@ test('unknown coupon, leg, selection and provenance fields remain rejected', () 
 });
 
 test('integer milli-odds validation agrees with an independent BigInt decimal oracle', () => {
-  const values = [1299, 1300, 1301, 1399, 1400, 1450, 1500, 1550, 1600, 1601, 1700, 1800, 1899, 1900, 1901, 2100];
+  const values = [1299, 1300, 1301, 1399, 1400, 1500, 1600, 1700, 1750, 1899, 1900, 1970, 1999, 2000, 2001, 2100];
   const check = units => {
     const numerator = units.reduce((product, unit) => product * BigInt(unit), 1n);
     const denominator = 1000n ** BigInt(units.length);
     const hundredths = (numerator * 100n + denominator / 2n) / denominator;
     const input = fixture(units.map(unit => unit / 1000), Number(hundredths) / 100);
-    const legsInPolicy = units.length === 3 && units.every(unit => unit >= 1300 && unit <= 1900);
+    const legsInPolicy = units.length >= 2 && units.length <= 3 && units.every(unit => unit >= 1300 && unit <= 2000);
     if (legsInPolicy && numerator >= 3n * denominator && numerator <= 4n * denominator) {
       assert.equal(normalize(input).selection.totalOdds, Number(hundredths) / 100, units.join(' x '));
     } else {

@@ -22,7 +22,7 @@ function fixture() {
     editionDate: date, kind: 'combine', title: { fr: 'Combiné du jour', en: 'Daily Accumulator' }, summary: { fr: '', en: '' },
     startsAtUtc: date + 'T19:00:00.000Z', sport: { key: 'multisport', name: 'Multisport' }, competition: { name: 'Combiné du jour' }, status: 'upcoming',
     analysis: { fr: [], en: [] }, selection: { betType: 'accumulator', label: { fr: 'Combiné', en: 'Accumulator' }, totalOdds: 3.36 },
-    // Owner policy: three legs, each 1.30-1.90, total 3-4 (1.6 x 1.5 x 1.4 = 3.36).
+    // Owner policy: two or three legs, each 1.30-2.00, total 3-4 (1.6 x 1.5 x 1.4 = 3.36).
     legs: [leg(10001, 'football', 1.6, 'Club A', 'Club B', '19'), leg(10002, 'tennis', 1.5, 'Player A', 'Player B', '20'),
       leg(10003, 'basketball', 1.4, 'Team C', 'Team D', '21')],
     dailyVip: { version: 1, publisher: 'SportyTrader', bookmaker: 'Unibet', observedAtUtc: date + 'T10:50:00.000Z', policy: { ...POLICY }, result: { status: 'pending' } } }] };
@@ -161,16 +161,17 @@ test('wrong source/day/identity, forged URLs, duplicate legs, inconsistent produ
     b => { b.items[0].legs[0].selection.odds = '1.60'; },
     b => { b.items[0].legs[1] = structuredClone(b.items[0].legs[0]); },
     b => { b.items[0].selection.totalOdds = 3.49; },
-    // Each leg from 1.30 to 1.90, even with a consistent total.
+    // Each leg from 1.30 to 2.00, even with a consistent total.
     b => { b.items[0].legs[2].selection.odds = 1.29; b.items[0].selection.totalOdds = 3.1; },
-    b => { b.items[0].legs[0].selection.odds = 1.91; b.items[0].legs[1].selection.odds = 1.3; b.items[0].selection.totalOdds = 3.48; },
+    b => { b.items[0].legs[0].selection.odds = 2.01; b.items[0].legs[1].selection.odds = 1.3; b.items[0].selection.totalOdds = 3.66; },
     b => { b.items[0].legs[0].selection.odds = 2.1; b.items[0].legs[2].selection.odds = 1.2; b.items[0].selection.totalOdds = 3.78; },
     // Total from 3 to 4 on the exact product.
     b => { for (const leg of b.items[0].legs) leg.selection.odds = 1.4; b.items[0].selection.totalOdds = 2.74; },
     b => { for (const leg of b.items[0].legs) leg.selection.odds = 1.6; b.items[0].selection.totalOdds = 4.1; },
     b => { b.items[0].legs[0].selection.odds = 1.53; b.items[0].legs[1].selection.odds = 1.4; b.items[0].selection.totalOdds = 3; },
     b => { b.items[0].legs[0].selection.odds = 1.46; b.items[0].legs[1].selection.odds = 1.45; b.items[0].legs[2].selection.odds = 1.89; b.items[0].selection.totalOdds = 4; },
-    // Exactly three legs.
+    // Two or three legs, and a pair still owes the whole total.
+    b => { b.items[0].legs.length = 1; b.items[0].selection.totalOdds = 1.6; },
     b => { b.items[0].legs.pop(); b.items[0].selection.totalOdds = 2.4; },
     b => { const extra = structuredClone(b.items[0].legs[2]); extra.sourceId = 'sp10004';
       extra.teams = { home: { name: 'Team E' }, away: { name: 'Team F' } }; b.items[0].legs.push(extra); b.items[0].selection.totalOdds = 4.7; },

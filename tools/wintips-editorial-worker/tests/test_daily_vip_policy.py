@@ -1,8 +1,9 @@
-"""Owner policy of the daily VIP (2026-12-03) and its two-publisher pipeline.
+"""Owner policy of the daily VIP (2026-12-14) and its two-publisher pipeline.
 
-Exactly three independent legs, each 1.40-1.60, total 3-3.5, every kickoff at
-or after 12:00 GMT; SportyTrader and RueDesJoueurs expert pages only; a fixture
-never appears twice, and a fixture of the free journal never enters the VIP.
+Two or three independent legs (a trio always wins), each 1.30-2.00, total 3-4,
+every kickoff at or after 12:00 GMT; SportyTrader and RueDesJoueurs expert
+pages only; a fixture never appears twice, and a fixture of the free journal
+never enters the VIP.
 """
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -55,12 +56,13 @@ def winner(side):
 
 
 class SelectionPolicyTests(unittest.TestCase):
-    def test_every_leg_must_be_priced_from_1_30_to_1_90(self):
-        # A leg outside 1.30-1.90 is refused even when the total stays within 3-4.
+    def test_every_leg_must_be_priced_from_1_30_to_2_00(self):
+        # A leg outside 1.30-2.00 is dropped, and the legs left behind only
+        # publish a shorter coupon when they reach the total on their own.
         below = [synthetic(0, {'Unibet': '1.80'}), synthetic(1, {'Unibet': '1.40'})]
         self.assertIsNone(d.choose(below + [synthetic(2, {'Unibet': '1.29'})]))
         above = [synthetic(0, {'Unibet': '1.30'}), synthetic(1, {'Unibet': '1.30'})]
-        self.assertIsNone(d.choose(above + [synthetic(2, {'Unibet': '1.91'})]))
+        self.assertIsNone(d.choose(above + [synthetic(2, {'Unibet': '2.01'})]))
         pair = [synthetic(0, {'Unibet': '1.50'}), synthetic(1, {'Unibet': '1.50'})]
         legs, books, label, total = d.choose(pair + [synthetic(2, {'Unibet': '1.45'})])
         self.assertEqual((label, books, total), ('Unibet', ('Unibet',) * 3, Decimal('3.26')))
@@ -137,13 +139,18 @@ class ValidationPolicyTests(unittest.TestCase):
 
     def test_leg_price_leg_count_and_bookmaker_label_are_enforced(self):
         coupon = self.coupon()
-        coupon['legs'][2]['selection']['odds'] = 1.91
+        coupon['legs'][2]['selection']['odds'] = 2.01
         with self.assertRaisesRegex(d.DailyVipError, 'leg_odds_outside_policy'):
             d.validate(coupon, DAY, NOW)
         coupon = self.coupon()
-        coupon['legs'].pop()
+        coupon['legs'] = coupon['legs'][:1]
         with self.assertRaisesRegex(d.DailyVipError, 'legs_invalid'):
             d.validate(coupon, DAY, NOW)
+        # Two legs are a complete coupon when their own product reaches 3.
+        pair = d.compose(d.choose([synthetic(0, {'Unibet': '1.75'}), synthetic(1, {'Unibet': '1.97'})]), DAY)
+        d.validate(pair, DAY, NOW)
+        self.assertEqual((pair['selection']['totalOdds'], pair['summary']['fr']),
+                         (3.45, '2 rencontres · un seul coupon'))
         coupon = self.coupon()
         coupon['dailyVip']['bookmaker'] = 'Multi-bookmakers'
         with self.assertRaisesRegex(d.DailyVipError, 'bookmaker_inconsistent'):

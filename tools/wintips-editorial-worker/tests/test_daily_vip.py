@@ -37,9 +37,9 @@ def candidate(name='denmark', url=DENMARK):
 
 
 def test_coupon():
-    # Zverev keeps its real Unibet 1.40. Denmark's real 1.38 is below the 1.40
-    # floor, so its price and the synthetic third event are for arithmetic and
-    # contract validation only, not published predictions.
+    # Zverev keeps its real Unibet 1.40. Denmark's real 1.38 would not reach
+    # the total on its own, so its price and the synthetic third event are for
+    # arithmetic and contract validation only, not published predictions.
     first, second = candidate('zverev', ZVEREV), candidate()
     second['prices'] = {'Unibet': Decimal('1.50')}
     third = deepcopy(second)
@@ -206,14 +206,31 @@ class DailyVipTests(unittest.TestCase):
         same.update(sourceId='same-fixture-another-page', prices={'Unibet': Decimal('1.55')})
         self.assertIsNone(d.choose([first, second, same]))
 
-    def test_exactly_three_legs_and_no_forced_quota(self):
+    def test_a_pair_is_published_only_when_its_own_product_reaches_three(self):
         first, second = candidate('zverev', ZVEREV), candidate()
         second['prices'] = {'Unibet': Decimal('1.50')}
-        # Two verified legs are never published as a smaller coupon, and the
-        # real Denmark price (1.38) is never lifted into the policy range.
+        # 1.40 x 1.50 = 2.10 and 1.40 x 1.38 = 1.93: a short coupon is never
+        # lifted to the floor, and no leg price is rewritten to make one fit.
         self.assertIsNone(d.choose([first, second]))
         self.assertIsNone(d.choose([first, candidate()]))
-        self.assertEqual(d.LEG_COUNT, 3)
+        self.assertEqual((d.MIN_LEG_COUNT, d.MAX_LEG_COUNT), (2, 3))
+        first['prices'], second['prices'] = {'Unibet': Decimal('1.75')}, {'Unibet': Decimal('1.97')}
+        legs, _, _, total = d.choose([first, second])
+        self.assertEqual((len(legs), total), (2, Decimal('3.45')))
+
+    def test_three_legs_beat_a_pair_that_sits_closer_to_the_target(self):
+        first, second = candidate('zverev', ZVEREV), candidate()
+        first['prices'] = {'Unibet': Decimal('1.75')}
+        second['prices'] = {'Unibet': Decimal('1.75')}
+        third = deepcopy(second)
+        third.update(sourceId='sp999999', sourceUrl='https://www.sportytrader.com/pronostics/test-third-999999/',
+                     oddsUrl='https://www.sportytrader.com/cotes/test-third-999999/',
+                     teams={'home': {'name': 'Third home'}, 'away': {'name': 'Third away'}},
+                     prices={'Unibet': Decimal('1.30')})
+        # The pair lands on 3.06 and the trio on 3.98, so the pair is nearer
+        # 3.50; the longer accumulator is still the published product.
+        legs, _, _, total = d.choose([first, second, third])
+        self.assertEqual((len(legs), total), (3, Decimal('3.98')))
 
     def test_improper_total_or_stale_payload_cannot_be_delivered(self):
         coupon = test_coupon()

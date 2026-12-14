@@ -226,7 +226,7 @@ def normalize(document, edition, reasons):
     if document['edition'] != edition:
         raise Rejection('ai_delivery_edition_mismatch', f"l'édition du jour est {edition}")
     parts = {}
-    for product, sizes in (('free', (FREE_MIN_LEGS, FREE_MAX_LEGS)), ('vip', (d.LEG_COUNT,))):
+    for product, sizes in (('free', (FREE_MIN_LEGS, FREE_MAX_LEGS)), ('vip', (d.MIN_LEG_COUNT, d.MAX_LEG_COUNT))):
         part = document[product]
         if not isinstance(part, dict) or not isinstance(part.get('legs'), list) or set(part) - PART_KEYS:
             reasons.append(reason(product, None, 'ai_part_shape_invalid', 'objet attendu : {legs, totalOdds}'))
@@ -236,7 +236,7 @@ def normalize(document, edition, reasons):
             parts[product] = []
             continue
         if len(part['legs']) not in sizes:
-            wanted = '2 ou 3 sélections' if product == 'free' else 'exactement 3 sélections'
+            wanted = '2 ou 3 sélections'
             reasons.append(reason(product, None, 'ai_part_leg_count', f"{wanted} attendues, {len(part['legs'])} reçues"))
             parts[product] = None
             continue

@@ -1,4 +1,4 @@
-WinTips — Combiné du jour (owner policy of 3 December 2026)
+WinTips — Combiné du jour (owner policy of 14 December 2026)
 ===========================================================
 
 The source is wintips_daily_vip. It produces ONE native coupon, not a
@@ -7,13 +7,15 @@ used. The coupon keeps the same stored structure as the pilot (dailyVip
 version 1); only its policy and publishers changed.
 
 Owner policy (validated by the worker AND by the API before any write):
-  - exactly 3 independent selections;
-  - each selection priced from 1.40 to 1.60 (exact quoted price);
-  - raw decimal product from 3 to 3.5, then rounded half-up to 2 decimals
-    (2.9988 or 3.500016 are refused even though they display as 3.00/3.50);
+  - 2 or 3 independent selections; a trio always wins, even over a pair whose
+    total sits closer to the target, so a pair is published only on days when
+    no third verified pick completes a coupon inside the total;
+  - each selection priced from 1.30 to 2.00 (exact quoted price);
+  - raw decimal product from 3 to 4, then rounded half-up to 2 decimals
+    (2.9988 or 4.00113 are refused even though they display as 3.00/4.00);
   - every kickoff at or after 12:00 GMT on the edition day (Paris calendar
     day), and more than 30 minutes after the observation;
-  - one named bookmaker for every leg is always preferred (closest to 3.25,
+  - one named bookmaker for every leg is always preferred (closest to 3.50,
     Unibet first on ties). Only when no single bookmaker fits are the legs'
     own named prices combined; the coupon is then labelled "Multi-bookmakers"
     and each leg keeps its provenance.bookmaker.

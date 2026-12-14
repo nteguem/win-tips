@@ -3,12 +3,12 @@ const { editionDateFor } = require('./editorialCalendar');
 
 const SOURCE = 'wintips_daily_vip';
 const INDEX_URL = 'https://www.sportytrader.com/pronostics/';
-// Owner policy (2026-12-14): exactly three independent selections, each priced
-// 1.30 to 1.90, total 3 to 4, every kickoff at or after 12:00 GMT.
-const POLICY = Object.freeze({ minTotalOdds: 3, targetMaxTotalOdds: 4, maxTotalOdds: 4,
-  minLegOdds: 1.3, maxLegOdds: 1.9, legs: 3, earliestKickoffUtc: '12:00' });
+// Owner policy (2026-12-14): two or three independent selections, each priced
+// 1.30 to 2.00, total 3 to 4, every kickoff at or after 12:00 GMT.
+const POLICY = Object.freeze({ minTotalOdds: 3, targetMaxTotalOdds: 4, maxTotalOdds: 4, minLegOdds: 1.3,
+  maxLegOdds: 2, minLegs: 2, maxLegs: 3, earliestKickoffUtc: '12:00' });
 const LEG_MIN_MILLI = 1300;
-const LEG_MAX_MILLI = 1900;
+const LEG_MAX_MILLI = 2000;
 const PUBLISHERS = ['SportyTrader', 'RueDesJoueurs', 'SportyTrader + RueDesJoueurs'];
 const RDJ_PREDICTION = /^\/pronostic\/(?!statistiques\/)[^/?#]+-\d{1,12}\.html$/;
 const SPORTS = ['football', 'tennis', 'basketball', 'volleyball', 'handball', 'rugby', 'ice_hockey', 'baseball', 'american_football'];
@@ -148,12 +148,13 @@ function normalizeDailyVip(input, editionDate) {
         bookmaker: text(value.provenance.bookmaker, 'provenance.bookmaker', 80) };
       if (Date.parse(out.provenance.observedAtUtc) >= Date.parse(out.startsAtUtc)) throw failure('Cote observee apres le depart');
       const legOdds = oddsUnits(out.selection.odds, 3);
-      if (legOdds < LEG_MIN_MILLI || legOdds > LEG_MAX_MILLI) throw failure('Chaque selection doit etre cotee entre 1,30 et 1,90');
+      if (legOdds < LEG_MIN_MILLI || legOdds > LEG_MAX_MILLI) throw failure('Chaque selection doit etre cotee entre 1,30 et 2,00');
       if (Date.parse(out.startsAtUtc) < Date.parse(`${editionDate}T${POLICY.earliestKickoffUtc}:00Z`))
         throw failure('Les rencontres du combine commencent a partir de 12h00 GMT');
       return out;
     }
-    if (out.selection.betType !== 'accumulator' || !Array.isArray(value.legs) || value.legs.length !== POLICY.legs) throw failure('Trois selections sont requises');
+    if (out.selection.betType !== 'accumulator' || !Array.isArray(value.legs)
+      || value.legs.length < POLICY.minLegs || value.legs.length > POLICY.maxLegs) throw failure('Deux ou trois selections sont requises');
     out.legs = value.legs.map(item => normalize(item, true));
     const eventIdentity = item => [item.teams.home.name.toLowerCase(), item.teams.away.name.toLowerCase()].sort().join('|') + '|' + item.startsAtUtc;
     if (new Set(out.legs.map(item => item.sourceId)).size !== out.legs.length || new Set(out.legs.map(eventIdentity)).size !== out.legs.length) throw failure('Evenement duplique');
@@ -164,11 +165,11 @@ function normalizeDailyVip(input, editionDate) {
     const numerator = out.legs.reduce((total, item) => total * oddsUnits(item.selection.odds, 3), 1);
     const denominator = 1000 ** out.legs.length;
     if (numerator < POLICY.minTotalOdds * denominator || numerator > POLICY.maxTotalOdds * denominator)
-      throw failure('La cote combinee doit etre le produit des cotes entre 3 et 3,5');
+      throw failure('La cote combinee doit etre le produit des cotes entre 3 et 4');
     // Positive decimal half-up rounding, performed only once on the final
     // product. The range check above keeps this multiplication safely exact.
     const productHundredths = Math.floor((numerator * 100 + denominator / 2) / denominator);
-    if (productHundredths !== scaledOdd) throw failure('La cote combinee doit etre le produit des cotes entre 3 et 3,5');
+    if (productHundredths !== scaledOdd) throw failure('La cote combinee doit etre le produit des cotes entre 3 et 4');
     keys(value.dailyVip, ['version', 'publisher', 'bookmaker', 'observedAtUtc', 'policy', 'result'], 'dailyVip');
     keys(value.dailyVip.policy, Object.keys(POLICY), 'policy');
     if (value.dailyVip.version !== 1 || !PUBLISHERS.includes(value.dailyVip.publisher) || Object.entries(POLICY).some(([key, expected]) => value.dailyVip.policy[key] !== expected)) throw failure('Politique quotidienne invalide');
