@@ -59,11 +59,10 @@ router.post('/:sport/correct/multiple', eventController.correctMultipleEvents);
 // ===== ROUTES DE DÉVELOPPEMENT =====
 
 /**
- * GET /api/events/:sport/test-expression
- * Teste une expression avec des données d'exemple
- * Query params: ?expression=totalGoals > 2.5
+ * Expression preview is disabled for every HTTP method.
+ * Keep the handler closed even when this router is mounted without Nginx.
  */
-router.get('/:sport/test-expression', eventController.testExpression);
+router.all('/:sport/test-expression', eventController.testExpression);
 
 /**
  * POST /api/events/:sport/reload
