@@ -250,29 +250,12 @@ exports.correctMultipleEvents = async (req, res, next) => {
 /**
  * GET /api/events/:sport/test-expression
  */
-exports.testExpression = async (req, res, next) => {
-  try {
-    const { sport } = req.params;
-    const { expression } = req.query;
-
-    if (!expression) {
-      throw new AppError('Expression requise', 400);
-    }
-
-    const testResult = corrector.testExpression(expression, sport);
-
-    formatSuccess(res, {
-      data: {
-        sport: sport,
-        expression: expression,
-        test: testResult,
-        timestamp: new Date().toISOString()
-      }
-    });
-
-  } catch (error) {
-    next(error);
-  }
+exports.testExpression = (req, res) => {
+  return res.status(403).json({
+    success: false,
+    code: 'EXPRESSION_TEST_DISABLED',
+    message: 'Expression testing is disabled.'
+  });
 };
 
 /**
