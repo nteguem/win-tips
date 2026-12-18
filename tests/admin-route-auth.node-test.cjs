@@ -1,6 +1,27 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+
+function guardedRouter(relative) {
+  const filename = path.join(__dirname, '../src/api/routes/admin', relative);
+  const nativeRequire = createRequire(filename), module = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    module, exports: module.exports,
+    require(name) {
+      // Persistence and paid sports-provider controllers must never run in an
+      // anonymous-route test. Real routers and admin auth remain in use.
+      if (name.includes('/controllers/')) return new Proxy({}, {
+        get: () => (req, res) => res.status(500).json({ error: 'privileged controller reached' })
+      });
+      return nativeRequire(name);
+    }
+  }, { filename });
+  return module.exports;
+}
 
 // The real admin routers, mounted as src/api/routes/index.js mounts them. No
 // token means no database lookup, so this needs neither MongoDB nor secrets.
@@ -8,9 +29,9 @@ function app() {
   const server = express();
   server.use(express.json());
   server.use('/api/admin/auth', require('../src/api/routes/admin/authRoutes'));
-  server.use('/api/admin/sports', require('../src/api/routes/admin/sportsRoutes'));
-  server.use('/api/admin/events', require('../src/api/routes/admin/eventRoutes'));
-  server.use('/api/admin/categories', require('../src/api/routes/admin/categoryRoutes'));
+  server.use('/api/admin/sports', guardedRouter('sportsRoutes.js'));
+  server.use('/api/admin/events', guardedRouter('eventRoutes.js'));
+  server.use('/api/admin/categories', guardedRouter('categoryRoutes.js'));
   server.use((error, req, res, next) => res.status(error.statusCode || 500).json({ code: error.code || null }));
   return server;
 }

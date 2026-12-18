@@ -22,7 +22,8 @@ const routeCases = [
   ['post', '/check-players', 'checkPlayers'],
   ['get', '/active-players', 'getActivePlayers']
 ];
-const token = (id, type = 'admin', options = {}) => jwt.sign({ id, type },
+const ids = { QA_ACTIVE_ADMIN: '0123456789abcdef01234567', QA_DISABLED_ADMIN: '0123456789abcdef01234568', QA_DELETED_ADMIN: '0123456789abcdef01234569' };
+const token = (id, type = 'admin', options = {}) => jwt.sign({ id: ids[id] || id, type, tokenUse: 'access', authVersion: 0 },
   type === 'user' ? secrets.JWT_USER_SECRET : secrets.JWT_ADMIN_SECRET,
   { expiresIn: '5m', ...options });
 
@@ -42,13 +43,13 @@ function load(relative, dependencies, extras = {}) {
 function harness() {
   const calls = [], adminLookups = [], uploads = [];
   const authService = load('api/services/common/authService.js', {
-    jsonwebtoken: jwt, '../../../utils/AppError': { AppError, ErrorCodes }
+    jsonwebtoken: jwt, crypto: require('node:crypto'), '../../../utils/AppError': { AppError, ErrorCodes }
   }, { process: { env: secrets } });
   const adminAuth = load('api/middlewares/admin/adminAuth.js', {
     '../../models/admin/Admin': { async findById(id) {
       adminLookups.push(id);
-      if (id === 'QA_ACTIVE_ADMIN') return { id, isActive: true };
-      if (id === 'QA_DISABLED_ADMIN') return { id, isActive: false };
+      if (id === ids.QA_ACTIVE_ADMIN) return { id, isActive: true, authVersion: 0 };
+      if (id === ids.QA_DISABLED_ADMIN) return { id, isActive: false, authVersion: 0 };
       return null;
     } },
     '../../services/common/authService': authService,
@@ -116,12 +117,12 @@ for (const [method, route, controller] of routeCases) {
       .set('Authorization', 'Bearer ' + token('QA_ACTIVE_ADMIN')).send(body);
     assert.equal(res.status, 200);
     assert.equal(res.body.controller, controller);
-    assert.equal(res.body.adminId, 'QA_ACTIVE_ADMIN');
+    assert.equal(res.body.adminId, ids.QA_ACTIVE_ADMIN);
     assert.equal(h.calls.length, 1);
     assert.equal(h.calls[0].name, controller);
     assert.deepEqual(h.calls[0].body, body);
     assert.equal(h.calls[0].query.limit, '1');
-    assert.deepEqual(h.adminLookups, ['QA_ACTIVE_ADMIN']);
+    assert.deepEqual(h.adminLookups, [ids.QA_ACTIVE_ADMIN]);
   });
 }
 

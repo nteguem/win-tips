@@ -1,8 +1,18 @@
 const express = require('express');
 const authController = require('../../controllers/admin/authController');
 const adminAuth = require('../../middlewares/admin/adminAuth');
+const { rateLimit } = require('express-rate-limit');
 
 const router = express.Router();
+const publicAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: req => req.method !== 'POST',
+  message: { success: false, message: 'Trop de tentatives, veuillez réessayer plus tard' }
+});
+router.use(['/login', '/refresh'], publicAuthLimiter);
 
 /**
  * Routes publiques (sans authentification)

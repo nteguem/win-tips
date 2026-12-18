@@ -22,6 +22,7 @@ const adminSchema = new mongoose.Schema({
     default: true
   },
   lastLogin: Date,
+  authVersion: { type: Number, default: 0, min: 0 },
   refreshTokens: [String],
   createdAt: {
     type: Date,
@@ -46,6 +47,7 @@ adminSchema.methods.toJSON = function() {
   const admin = this.toObject();
   delete admin.password;
   delete admin.refreshTokens;
+  delete admin.authVersion;
   delete admin.__v;
   return admin;
 };

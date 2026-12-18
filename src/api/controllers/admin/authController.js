@@ -2,20 +2,34 @@ const Admin = require('../../models/admin/Admin');
 const authService = require('../../services/common/authService');
 const { AppError, ErrorCodes } = require('../../../utils/AppError');
 const catchAsync = require('../../../utils/catchAsync');
+const bcrypt = require('bcryptjs');
+
+const validPassword = value => typeof value === 'string' && value.length > 0 && value.length <= 1024;
+const validEmail = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 254;
+
+// Legacy accounts have no stored version. Match that state explicitly so a
+// concurrent revocation cannot be overwritten by a stale hydrated document.
+function sessionFilter(admin, extra = {}) {
+  const version = admin.authVersion || 0;
+  return {
+    _id: admin._id, isActive: true, ...extra,
+    ...(version === 0 ? { $or: [{ authVersion: 0 }, { authVersion: { $exists: false } }] } : { authVersion: version })
+  };
+}
 
 /**
  * Connexion admin
  */
 exports.login = catchAsync(async (req, res, next) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
   
   // Validation des champs
-  if (!email || !password) {
+  if (!validEmail(email) || !validPassword(password)) {
     return next(new AppError('Email et mot de passe requis', 400, ErrorCodes.VALIDATION_ERROR));
   }
   
   // Trouver l'admin avec le mot de passe
-  const admin = await Admin.findOne({ email: email.toLowerCase() }).select('+password +refreshTokens');
+  const admin = await Admin.findOne({ email: email.trim().toLowerCase() }).select('+password +refreshTokens');
   
   if (!admin || !(await admin.comparePassword(password))) {
     return next(new AppError('Email ou mot de passe incorrect', 401, ErrorCodes.AUTH_INVALID_CREDENTIALS));
@@ -27,12 +41,13 @@ exports.login = catchAsync(async (req, res, next) => {
   }
   
   // Générer les tokens
-  const tokens = authService.generateTokens(admin._id, 'admin');
+  const tokens = authService.generateTokens(admin._id, 'admin', admin.authVersion || 0);
   
   // Sauvegarder le refresh token
-  admin.refreshTokens.push(tokens.refreshToken);
-  admin.lastLogin = new Date();
-  await admin.save();
+  const saved = await Admin.findOneAndUpdate(sessionFilter(admin, { password: admin.password }), {
+    $push: { refreshTokens: tokens.refreshToken }, $set: { lastLogin: new Date() }
+  });
+  if (!saved) return next(new AppError('Session expirée', 401, ErrorCodes.AUTH_INVALID_TOKEN));
   
   // Réponse
   res.status(200).json(authService.formatAuthResponse(admin, tokens, 'Connexion admin réussie'));
@@ -42,22 +57,22 @@ exports.login = catchAsync(async (req, res, next) => {
  * Inscription admin
  */
 exports.register = catchAsync(async (req, res, next) => {
-  const { email, password, firstName, lastName, phone } = req.body;
+  const { email, password, firstName, lastName, phone } = req.body || {};
   
   // Validation des champs obligatoires
-  if (!email || !password) {
+  if (!validEmail(email) || !validPassword(password) || password.length < 6) {
     return next(new AppError('Email et mot de passe requis', 400, ErrorCodes.VALIDATION_ERROR));
   }
   
   // Vérifier si l'admin existe déjà
-  const existingAdmin = await Admin.findOne({ email: email.toLowerCase() });
+  const existingAdmin = await Admin.findOne({ email: email.trim().toLowerCase() });
   if (existingAdmin) {
     return next(new AppError('Un administrateur avec cet email existe déjà', 400, ErrorCodes.VALIDATION_ERROR));
   }
   
   // Créer le nouvel admin
   const admin = await Admin.create({
-    email: email.toLowerCase(),
+    email: email.trim().toLowerCase(),
     password,
     firstName,
     lastName,
@@ -67,12 +82,13 @@ exports.register = catchAsync(async (req, res, next) => {
   });
   
   // Générer les tokens
-  const tokens = authService.generateTokens(admin._id, 'admin');
+  const tokens = authService.generateTokens(admin._id, 'admin', admin.authVersion || 0);
   
   // Sauvegarder le refresh token
-  admin.refreshTokens.push(tokens.refreshToken);
-  admin.lastLogin = new Date();
-  await admin.save();
+  const saved = await Admin.findOneAndUpdate(sessionFilter(admin), {
+    $push: { refreshTokens: tokens.refreshToken }, $set: { lastLogin: new Date() }
+  });
+  if (!saved) return next(new AppError('Session expirée', 401, ErrorCodes.AUTH_INVALID_TOKEN));
   
   // Réponse
   res.status(201).json(authService.formatAuthResponse(admin, tokens, 'Inscription admin réussie'));
@@ -81,12 +97,11 @@ exports.register = catchAsync(async (req, res, next) => {
  * Déconnexion admin
  */
 exports.logout = catchAsync(async (req, res, next) => {
-  const { refreshToken } = req.body;
+  const { refreshToken } = req.body || {};
   
-  if (refreshToken && req.admin) {
+  if (typeof refreshToken === 'string' && refreshToken && req.admin) {
     // Supprimer le refresh token spécifique
-    req.admin.refreshTokens = req.admin.refreshTokens.filter(token => token !== refreshToken);
-    await req.admin.save();
+    await Admin.updateOne({ _id: req.admin._id }, { $pull: { refreshTokens: refreshToken } });
   }
   
   res.status(200).json({
@@ -100,8 +115,7 @@ exports.logout = catchAsync(async (req, res, next) => {
  */
 exports.logoutAll = catchAsync(async (req, res, next) => {
   // Supprimer tous les refresh tokens
-  req.admin.refreshTokens = [];
-  await req.admin.save();
+  await Admin.updateOne({ _id: req.admin._id }, { $inc: { authVersion: 1 }, $set: { refreshTokens: [] } });
   
   res.status(200).json({
     success: true,
@@ -116,12 +130,13 @@ exports.refresh = catchAsync(async (req, res, next) => {
   // req.admin et req.refreshToken sont définis par le middleware verifyRefreshToken
   
   // Générer un nouveau token d'accès
-  const tokens = authService.generateTokens(req.admin._id, 'admin');
+  const tokens = authService.generateTokens(req.admin._id, 'admin', req.admin.authVersion || 0);
   
   // Remplacer l'ancien refresh token par le nouveau
-  const tokenIndex = req.admin.refreshTokens.indexOf(req.refreshToken);
-  req.admin.refreshTokens[tokenIndex] = tokens.refreshToken;
-  await req.admin.save();
+  const saved = await Admin.findOneAndUpdate(sessionFilter(req.admin, { refreshTokens: req.refreshToken }), {
+    $set: { 'refreshTokens.$': tokens.refreshToken }
+  });
+  if (!saved) return next(new AppError('Refresh token invalide', 401, ErrorCodes.AUTH_INVALID_TOKEN));
   
   res.status(200).json({
     success: true,
@@ -171,14 +186,17 @@ exports.updateMe = catchAsync(async (req, res, next) => {
  * Changer le mot de passe de l'admin connecté
  */
 exports.changePassword = catchAsync(async (req, res, next) => {
-  const { currentPassword, newPassword } = req.body;
+  const { currentPassword, newPassword } = req.body || {};
   
-  if (!currentPassword || !newPassword) {
+  if (!validPassword(currentPassword) || !validPassword(newPassword) || newPassword.length < 6) {
     return next(new AppError('Mot de passe actuel et nouveau mot de passe requis', 400, ErrorCodes.VALIDATION_ERROR));
   }
   
   // Récupérer l'admin avec le mot de passe
   const admin = await Admin.findById(req.admin._id).select('+password');
+  if (!admin || !admin.isActive || (admin.authVersion || 0) !== (req.admin.authVersion || 0)) {
+    return next(new AppError('Session expirée', 401, ErrorCodes.AUTH_INVALID_TOKEN));
+  }
   
   // Vérifier le mot de passe actuel
   if (!(await admin.comparePassword(currentPassword))) {
@@ -186,8 +204,13 @@ exports.changePassword = catchAsync(async (req, res, next) => {
   }
   
   // Mettre à jour le mot de passe
-  admin.password = newPassword;
-  await admin.save();
+  // Query updates bypass the schema's save hook, so hash explicitly, then
+  // revoke and replace in one operation guarded by the observed credentials.
+  const password = await bcrypt.hash(newPassword, 12);
+  const saved = await Admin.findOneAndUpdate(sessionFilter(admin, { password: admin.password }), {
+    $set: { password, refreshTokens: [] }, $inc: { authVersion: 1 }
+  });
+  if (!saved) return next(new AppError('Session expirée', 401, ErrorCodes.AUTH_INVALID_TOKEN));
   
   res.status(200).json({
     success: true,
