@@ -23,6 +23,7 @@ const adminSchema = new mongoose.Schema({
   },
   lastLogin: Date,
   refreshTokens: [String],
+  authVersion: { type: Number, default: 0, min: 0 },
   createdAt: {
     type: Date,
     default: Date.now

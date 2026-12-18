@@ -13,6 +13,8 @@ const routes = require('./api/routes');
 
 // Initialisation de l'application Express
 const app = express();
+// Only the local Nginx peer may supply the client address used by rate limits.
+app.set('trust proxy', 'loopback');
 
 // Middleware essentiels
 app.use(express.json({ limit: '10mb' }));

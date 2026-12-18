@@ -1,11 +1,12 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const { AppError, ErrorCodes } = require('../../../utils/AppError');
 
 class AuthService {
   /**
    * Générer les tokens JWT pour un utilisateur (admin ou user).
    */
-  generateTokens(userId, type) {
+  generateTokens(userId, type, authVersion = 0) {
     const durations = {
       admin: process.env.ADMIN_TOKEN_DURATION || '180m',
       user: process.env.USER_TOKEN_DURATION || '120d'
@@ -17,13 +18,17 @@ class AuthService {
     };
 
     const accessToken = jwt.sign(
-      { id: userId, type },
+      type === 'admin'
+        ? { id: userId, type, authVersion, tokenUse: 'access', jti: crypto.randomUUID() }
+        : { id: userId, type },
       secrets[type],
       { expiresIn: durations[type] }
     );
 
     const refreshToken = jwt.sign(
-      { id: userId, type },
+      type === 'admin'
+        ? { id: userId, type, authVersion, tokenUse: 'refresh', jti: crypto.randomUUID() }
+        : { id: userId, type },
       process.env.JWT_REFRESH_SECRET,
       { expiresIn: '180d' }
     );
